@@ -30,6 +30,22 @@
 \makeatother
 \newcommand{\lean}[1]{\nolinkurl{#1}}
 \crefname{claim}{Claim}{Claims}
+% Give labels in theorem-like environments that share the counter of theorems their own cleveref
+% type, and name the appendix as such; some recent LaTeX releases need both explicitly.
+\AddToHook{env/lemma/begin}{\crefalias{theorem}{lemma}}
+\AddToHook{env/proposition/begin}{\crefalias{theorem}{proposition}}
+\AddToHook{env/corollary/begin}{\crefalias{theorem}{corollary}}
+\AddToHook{env/claim/begin}{\crefalias{theorem}{claim}}
+\AddToHook{env/fact/begin}{\crefalias{theorem}{fact}}
+\AddToHook{env/definition/begin}{\crefalias{theorem}{definition}}
+\AddToHook{env/remark/begin}{\crefalias{theorem}{remark}}
+\crefname{theorem}{Theorem}{Theorems}
+\crefname{lemma}{Lemma}{Lemmas}
+\crefname{proposition}{Proposition}{Propositions}
+\crefname{corollary}{Corollary}{Corollaries}
+\crefname{definition}{Definition}{Definitions}
+\crefname{remark}{Remark}{Remarks}
+\crefname{appendix}{Appendix}{Appendices}
 
 \newcommand{\E}{\mathbb{E}}
 \newcommand{\ind}{\mathbf{1}}
@@ -2732,6 +2748,7 @@ using loads and a potential to control repeated use of the same hidden sign.
 \bibliography{greedy-mis-query-lower-bound}
 
 \appendix
+\crefalias{section}{appendix}
 
 %=============================================================================
 \section{The formal proof}\label{app:lean}

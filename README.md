@@ -6,7 +6,8 @@ all results of the manuscript
 > Jakub Tarnawski. *Estimating the Size of a Greedy Maximal Independent Set
 > Requires $n^{4/3-o(1)}$ Adjacency Matrix Queries.*
 
-The LaTeX source and a PDF of the paper are in [papers](./papers).
+The paper is available at <https://hexagonmath.org/2612.03633>, and its LaTeX
+source and a PDF are in [papers](./papers).
 
 The formalization follows the proof in the paper step by step, with the same
 construction and the same constants. Appendix A of the paper lists the Lean

@@ -1,0 +1,2825 @@
+\documentclass[11pt,letterpaper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm,mathtools}
+\usepackage{microtype}
+\usepackage{enumitem}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,calc,decorations.pathreplacing,positioning}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=green!40!black,urlcolor=blue!50!black]{hyperref}
+\usepackage[capitalize,nameinlink]{cleveref}
+
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{corollary}[theorem]{Corollary}
+\newtheorem{claim}[theorem]{Claim}
+\newtheorem{fact}[theorem]{Fact}
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+\newtheorem{remark}[theorem]{Remark}
+
+\crefname{fact}{Fact}{Facts}
+\makeatletter
+\g@addto@macro\UrlBreaks{\do\.\do\_}
+\makeatother
+\newcommand{\lean}[1]{\nolinkurl{#1}}
+\crefname{claim}{Claim}{Claims}
+
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\ind}{\mathbf{1}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\cG}{\mathcal{G}}
+\newcommand{\cD}{\mathcal{D}}
+\newcommand{\cF}{\mathcal{F}}
+\newcommand{\cI}{\mathcal{I}}
+\newcommand{\cE}{\mathcal{E}}
+\newcommand{\cJ}{\mathcal{J}}
+\newcommand{\cW}{\mathcal{W}}
+\newcommand{\cX}{\mathcal{X}}
+\newcommand{\cO}{\mathcal{O}}
+\newcommand{\eps}{\varepsilon}
+\newcommand{\MG}{M_G}
+\newcommand{\Mbar}{\overline{M}}
+\newcommand{\Mhat}{\widehat{M}}
+\newcommand{\given}{\,\middle|\,}
+\newcommand{\parent}{\operatorname{pa}}
+\DeclareMathOperator{\artanh}{artanh}
+\DeclareMathOperator{\sech}{sech}
+\DeclareMathOperator{\lev}{lev}
+\DeclareMathOperator{\depth}{depth}
+\DeclareMathOperator{\cost}{cost}
+
+\allowdisplaybreaks[1]
+\setlength{\emergencystretch}{2em}
+
+\title{Estimating the Size of a Greedy Maximal Independent Set\\
+Requires $n^{4/3-o(1)}$ Adjacency Matrix Queries}
+\author{Jakub Tarnawski\\
+Microsoft Research\\
+\texttt{jatarnaw@microsoft.com}}
+\date{}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+An \emph{independent set} in a graph is a set of pairwise non-adjacent vertices; it is \emph{maximal} if no further vertex can be added to it. Scanning the vertices in a given order and keeping each vertex that has no previously kept neighbor produces a maximal independent set, the \emph{greedy set} of that order. We study how many \emph{adjacency queries}---questions of the form ``are vertices $u$ and $v$ adjacent?''---a randomized algorithm must ask in order to estimate the size of such a set in an $n$-vertex graph. Recent algorithms output an order of the vertices together with an estimate of the size of its greedy set that is accurate up to a factor $1+\varepsilon$, using $\widetilde{O}(n^{4/3})$ queries for any fixed $\varepsilon>0$.
+
+We prove that this is optimal up to a factor $n^{o(1)}$. Fix any $A>1$ and any success probability greater than $1/2$. Every algorithm that outputs an order together with a number lying between the size of the greedy set of that order and $A$ times this size must, on some $n$-vertex graph of maximum degree $O(n^{1/3})$, ask $n^{4/3}\exp(-O(\sqrt{\log n \log\log n}))$ queries in expectation. This holds even though the algorithm may choose the order after all of its queries have been answered. The same bound holds for estimating the average size of the greedy set of a uniformly random order.
+
+The proof compares two random graphs whose vertices carry hidden labels. The two graphs differ only in a weak dependence of some edge probabilities on the labels of the endpoints. The greedy scan amplifies this weak dependence into a large difference in the size of the greedy set, yet it is almost invisible to the queries.
+
+We stress that our method gives no lower bound for estimating the size of \emph{some} maximal independent set without specifying which one. This is because both random graphs typically contain a maximal independent set of nearly the same size.
+
+The result has been formally verified in the Lean proof assistant.
+\end{abstract}
+
+
+\vspace{3ex}
+\noindent{\small\textbf{AI Disclosure.}\quad The human author has tried to solve the problem for several months, using a custom harness involving multiple frontier models from OpenAI, Anthropic and Google. After GPT 6.3 Astra was added to the harness, it managed to find the lower bound.
+It produced a 19-page but very terse writeup. GPT 6.2 Sol was then used to create a Lean formalization of this. The final writeup was produced by Claude Opus 5.5, asked to trace the Lean proof and write a paper based on it.
+A round of multi-model reviews (GPT~6.3 Astra, Gemini Carbon~4, Claude Opus~5.5) led to improvements in attribution and presentation.
+The environment used to access all the above models was GitHub Copilot.\par}
+
+\newpage
+\tableofcontents
+\newpage
+
+%=============================================================================
+\section{Introduction}\label{sec:intro}
+%=============================================================================
+
+An \emph{independent set} in a graph is a set of vertices no two of which are
+adjacent; it is \emph{maximal} if every vertex outside it has a neighbor
+inside it. We abbreviate ``maximal independent set'' as \emph{MIS}. We do not
+require maximum cardinality: in a star, both the center alone and the set of
+all leaves are maximal. Maximal independent sets are a basic object of
+algorithm design. Computing one is the prototypical symmetry-breaking problem
+in parallel and distributed computing~\cite{Luby86,AlonBI86}, and MISs are a
+standard subroutine in algorithms for matching, vertex cover, clustering and
+network design (see, e.g.,~\cite{YoshidaYI12,OnakRRR12,MahabadiRTV26}). In
+contrast to a maximum independent set, which is hard even to
+approximate~\cite{Hastad99}, an MIS is easy to find: scan the vertices in any
+order and keep a vertex whenever it has no previously kept neighbor. The kept
+vertices form an MIS, which we call the \emph{greedy set} of the order.
+Conversely, every MIS is the greedy set of some order: list its members first.
+
+This paper is about \emph{sublinear} algorithms, which read only a small part
+of their input. We work in the \emph{adjacency-matrix model}: the algorithm
+knows the vertex set $[n]=\{1,\dots,n\}$ and may ask \emph{adjacency queries}
+(``are $u$ and $v$ adjacent?''), adaptively and using randomness; its cost is
+the number of queries. Such an algorithm cannot output an MIS: Assadi, Chen
+and Khanna~\cite{AssadiCK19} showed that this requires $\Omega(n^2)$ queries.
+For example, if the graph has a single edge, placed at a uniformly random
+pair, then every MIS omits one of its two endpoints, and locating the edge
+takes $\Omega(n^2)$ queries. Instead, one asks for an estimate of the
+\emph{size} of an MIS.
+
+\paragraph{Prior algorithms.} Nguyen and Onak~\cite{NguyenO08} introduced the
+idea of locally simulating the greedy scan of a uniformly random order: to
+decide whether a vertex $v$ belongs to the greedy set, decide recursively
+whether some neighbor of $v$ that precedes it in the order belongs to the
+greedy set. Yoshida, Yamamoto and Ito~\cite{YoshidaYI09,YoshidaYI12} showed
+that if the earlier neighbors are examined in increasing order of rank, then
+the expected number of recursive calls, averaged over the order and the
+starting vertex, is at most $1+m/n$ for a graph with $m$ edges. Together with
+the framework of Parnas and Ron~\cite{ParnasR07} for simulating distributed
+algorithms, these ideas underlie much of the work on estimating the sizes of
+maximal matchings and vertex covers in sublinear
+time~\cite{OnakRRR12,Behnezhad21}, and on local computation algorithms for
+MIS~\cite{RubinfeldTVX11,AlonRVX12,Ghaffari22}. Most of these algorithms are
+designed for graphs accessed through adjacency lists. In the adjacency-matrix
+model even listing the neighbors of a single vertex costs about $n$ queries;
+nevertheless, Behnezhad~\cite{Behnezhad21} estimates the size of a maximum
+matching up to a factor $2$ and an additive error $\eps n$ with
+$\widetilde{O}(n/\eps^3)$ adjacency-matrix queries, where $\widetilde{O}$
+hides polylogarithmic factors.
+
+The first sublinear algorithm for estimating MIS size in the adjacency-matrix
+model was given only recently, by Mahabadi, Roghani, Tarnawski and
+Vakilian~\cite{MahabadiRTV26}, who were motivated by an application to metric
+Steiner forest. A key ingredient is an implementation of the recursive
+membership test in the adjacency-matrix model that uses $O(n)$ queries in
+expectation, for a uniformly random vertex and a uniformly random order; by
+sampling vertices, this alone estimates the size of the greedy set of a random
+order up to an additive error $\eps n$ with $O(n/\eps^2)$ queries.
+Multiplicative estimates are harder when the greedy set is small. The
+algorithm of~\cite{MahabadiRTV26} estimates, up to a factor $1+\eps$, the size
+of the greedy set of a random order, and runs in time
+$\widetilde{O}(n^{3/2}/\eps^2)$. Kiss and Kooroshnezhad~\cite{KissK26} and,
+independently, Mahabadi and Tarnawski~\cite{MahabadiT26} improved the running
+time to $\widetilde{O}(n^{4/3}/\eps^2)$. Both improvements first compute an
+initial part of the greedy scan of a random order explicitly, and then
+estimate the size of the rest of the greedy set by sampling, using a recursive
+membership test. The test is cheap because of a well-known property of random
+orders~\cite{BlellochFS12,BehnezhadDHSS19}: once the first $t$ vertices of a
+random order have been scanned, the vertices that have no accepted neighbor
+yet induce, with high probability, a graph of maximum degree $O((n/t)\log n)$.
+In~\cite{MahabadiT26}, for instance, scanning the first $t$ vertices costs
+$O(t^2)$ queries (each of them is compared with the at most $t$ accepted
+vertices), and the second stage then costs about $n^2/t$ queries, up to
+logarithmic factors; the two costs balance at $t=n^{2/3}$, where the remaining
+candidates induce a graph of maximum degree $O(n^{1/3}\log n)$. Can one go
+further, say to $n^{1.3}$ queries, perhaps by choosing an especially convenient
+order? To our knowledge, no lower bound better than an easy $\Omega(n)$ was
+known.\footnote{Compare the empty graph, in which every MIS has $n$ vertices,
+with a disjoint union of $n/c$ cliques of size $c>A$ on a random partition of
+the vertices, in which every MIS has $n/c$ vertices. To tell them apart one
+must find an edge, which takes $\Omega(n/c)$ queries.}
+
+\paragraph{Which independent set?} A graph has many MISs, of different sizes,
+so ``estimating the size of an MIS'' can be made precise in several ways. For
+an order $\pi$ of the vertices (a permutation of $[n]$) write $\MG(\pi)$ for
+the size of the greedy set of $\pi$. For $A\ge1$ and $M>0$, we call a number
+$\Mhat$ an \emph{$A$-estimate} of $M$ if $M\le\Mhat\le AM$.
+\begin{enumerate}[label=(\arabic*)]
+\item \emph{Ordered target:} output an order $\pi$ together with an
+$A$-estimate of $\MG(\pi)$.
+\item \emph{Mean target:} output an $A$-estimate of the mean
+$\Mbar(G)=\E_\pi[\MG(\pi)]$, where $\pi$ is a uniformly random order.
+\item \emph{Existential target:} output a number that is an $A$-estimate of
+$|I|$ for \emph{some} MIS $I$ of $G$. Here $I$ need not be specified in any
+way, not even implicitly.
+\end{enumerate}
+The algorithms of~\cite{MahabadiRTV26,KissK26,MahabadiT26} solve the ordered
+target: each of their trials draws a uniformly random order using the coins of
+the algorithm and estimates the size of its greedy set, and
+\cite{MahabadiT26} states its guarantee explicitly in this form. (To bound the
+running time, \cite{MahabadiT26} runs several independent trials and reports
+the first one to finish, so the reported order need not be uniformly random.)
+The order need not be written down: it suffices that it is determined by the
+coins and the answers. We allow the order to depend on the answers in an
+arbitrary way. This makes the ordered target quite permissive: an algorithm
+that identifies \emph{any} MIS $I$ from its answers and coins, and estimates
+$|I|$, solves it by listing the members of $I$ first. What matters is that the
+order is determined by the coins and the answers: an algorithm that estimates
+the size of an MIS chosen by some other rule, which may depend on parts of the
+graph that were never queried, does not in general solve the ordered target.
+The existential target is what the reductions from metric Steiner forest
+in~\cite{MahabadiRTV26} and from bicriteria metric $k$-center
+in~\cite{KissK26} actually require. (For metric Steiner forest itself,
+however, Mahabadi and Tarnawski~\cite{MahabadiT26} also gave an estimator of the
+optimal cost that runs in nearly linear time and bypasses this reduction, and
+MIS, altogether.)
+
+\subsection{Our results}
+
+For $n\ge 2$ let $\cG_n$ be the class of graphs on $[n]$ of maximum degree at
+most $2n^{1/3}$ in which every MIS $I$ satisfies
+\begin{equation}\label{eq:promise}
+  \frac{n}{2n^{1/3}+1}\;\le\;|I|\;\le\;24\,n^{2/3}(\ln n)^7 .
+\end{equation}
+(The lower bound in~\eqref{eq:promise} holds automatically, since every vertex
+is in $I$ or adjacent to it.) Logarithms are natural throughout.
+
+\begin{theorem}[Main theorem]\label{thm:main}
+Fix $A>1$ and $0<\delta\le 1/2$. For all sufficiently large $n$ the following
+holds. Let $\mathsf{Alg}$ be a randomized algorithm in the adjacency-matrix
+model that, on every graph $G\in\cG_n$, outputs an order $\pi$ and a number
+$\Mhat$ such that $\MG(\pi)\le\Mhat\le A\,\MG(\pi)$ with probability at least
+$1/2+\delta$. Then there is a graph $G\in\cG_n$ on which the expected number of
+queries of $\mathsf{Alg}$ exceeds
+\[
+  \frac{\delta}{4}\, n^{4/3}\exp\Bigl(-25\sqrt{\ln n\,\ln\ln n}\Bigr).
+\]
+More precisely, for every integer $k$ with $2\le k\le\sqrt{\ln n/\ln\ln n}$ there
+is a graph $G\in\cG_n$ on which the expected number of queries exceeds
+$\frac{\delta}{4}\,n^{4/3-1/(2k)}(\ln n)^{-24k}$.
+\end{theorem}
+
+The threshold for ``sufficiently large'' depends only on $A$ and $\delta$. We
+have made no attempt to optimize it, and the constants in our proof make it
+very large (for instance, the formal proof of \cref{lem:passage} assumes
+$\ln n\ge4.6\cdot10^{8}$); the theorem is an asymptotic statement. We make a
+few further remarks.
+\begin{itemize}
+\item The bound matches the algorithms of~\cite{KissK26,MahabadiT26}, which
+succeed with high probability, up to a factor $n^{o(1)}$.\footnote{With success
+probability exactly $1$ the problem is harder: on $\cG_n$ its query complexity is
+then $n^{5/3}$ up to logarithmic factors. Scanning any fixed order and testing
+each vertex against the previously accepted ones uses at most
+$n\cdot24n^{2/3}(\ln n)^7$ queries. Conversely, the random graph $G(n,n^{-2/3})$
+lies in $\cG_n$ with high probability and has no independent set of
+$6n^{2/3}\ln n$ vertices. On it, an algorithm that has found fewer than $n/3$
+edges has received only negative answers for at least $n/3$ vertices; isolating
+$n^{2/3}(\ln n)^2$ of them gives a graph in $\cG_n$ with the same answers, on
+which every MIS is more than $A$ times larger than every MIS of the original
+graph, so the output cannot be correct on both graphs. Since every new query is
+an edge with probability $n^{-2/3}$, finding $n/3$ edges takes $\Omega(n^{5/3})$
+queries with constant probability.} In particular, no
+algorithm with success probability bounded away from $1/2$ achieves
+$n^{4/3-c}$ queries for a constant $c>0$, even for a large constant factor $A$.
+Note that this is a bound on the exponent; it is not an $\Omega(n^{4/3})$ bound.
+\item The approximation factor $A$ may even grow with $n$. The proof uses $A$
+only through the inequality $78Ak\le\ln n$, so the conclusions of \cref{thm:main}
+and \cref{cor:mean-intro} below hold for every $A\le\ln n/(78k)$, with a
+threshold for $n$ that depends only on $\delta$; for the choice of $k$ in the
+first bound of \cref{thm:main}, this allows every $A\le\sqrt{\ln n\,\ln\ln n}/78$.
+(This extension is not part of the formalization.)
+\item The algorithm may choose the order after seeing all of its answers, it
+may fail with probability almost $1/2$, its number of queries is only bounded
+in expectation, and it only needs to be correct on the restricted class
+$\cG_n$, which consists of graphs with $O(n^{4/3})$ edges. The maximum degree
+$2n^{1/3}$ of these graphs is, up to a logarithmic factor, the maximum degree
+of the remaining candidates after the first stage of the algorithm
+of~\cite{MahabadiT26}.
+\item Two-sided guarantees are covered as well: if $\MG(\pi)/B\le\Mhat\le
+B\,\MG(\pi)$, then $B\Mhat$ is a $B^2$-estimate of $\MG(\pi)$.
+\end{itemize}
+
+\begin{corollary}[Mean target]\label{cor:mean-intro}
+The conclusion of \cref{thm:main} also holds for randomized algorithms that,
+on every $G\in\cG_n$, output with probability at least $1/2+\delta$ an
+$A$-estimate of $\Mbar(G)$.
+\end{corollary}
+
+On the class $\cG_n$ both bounds are tight up to a factor $n^{o(1)}$, even for a
+simple sampling algorithm (this remark is not part of the formalization). The
+membership test of~\cite{MahabadiRTV26} uses $O(n)$ queries in expectation for a
+uniformly random vertex and a uniformly random order, and on $\cG_n$ the greedy
+set of every order has at least $n^{2/3}/3$ vertices. Hence $O(n^{1/3}/\eps^2)$
+independent samples, and $O(n^{4/3}/\eps^2)$ queries in expectation, suffice to
+estimate within a factor $1+\eps$, with constant success probability, either the
+mean $\Mbar(G)$ (using a fresh random order for every sample) or the size of the
+greedy set of a single random order (using the same order for all samples).
+
+The existential target behaves differently. Our two hard distributions both
+contain, with high probability, an MIS of size $(1+o(1))\,n^{2/3}(\ln n)^7/6$,
+so a fixed number computed from $n$ alone is a valid answer for the existential
+target under both distributions (\cref{prop:common}). The lower bound of
+\cref{thm:main} therefore depends essentially on the fact that the algorithm
+must commit to a specific MIS, through the order it outputs. Whether the
+existential target can be solved with substantially fewer queries remains an
+interesting open question.
+
+\subsection{Overview of the proof}\label{sec:overview}
+
+\paragraph{The two-point method.} We construct two probability distributions
+over graphs in $\cG_n$, the \emph{null} distribution $\cD_0$ and the
+\emph{alternative} $\cD_H$, together with a query budget $q=n^{4/3-o(1)}$, such
+that every deterministic algorithm that asks at most $q$ queries satisfies two
+properties:
+\begin{itemize}
+\item \emph{Separation:} the greedy set of the order it outputs has, with high
+probability, at most $O(k(\ln n)^3)\,n^{2/3}$ vertices under $\cD_0$ and at
+least $(\ln n)^5 n^{2/3}$ vertices under $\cD_H$. Here $k$ is the integer
+parameter of \cref{thm:main}; it will be the number of levels of the
+construction.
+\item \emph{Indistinguishability:} the answers it receives have almost the same
+distribution under $\cD_0$ and $\cD_H$; any yes/no decision based on them is
+made with probabilities differing by $O(1/\ln n)$ under the two distributions.
+\end{itemize}
+Since $k\le\sqrt{\ln n}$, an $A$-estimate with $A=O(1)$ would distinguish the
+two distributions by comparing $\Mhat$ with $(\ln n)^4n^{2/3}$, contradicting
+indistinguishability. This is Le Cam's two-point method~\cite{LeCam73,Yu97}.
+Averaging over the random coins of the algorithm (the easy direction of Yao's
+principle~\cite{Yao77}) and truncating long runs then yields
+\cref{thm:main}.
+
+The separation property has an unusual feature: the algorithm influences the
+very quantity it estimates. We need a statement about the order that the
+algorithm itself chooses from its answers. A statement about each fixed order
+would not suffice, and a statement about all orders simultaneously would be
+false: both distributions contain an MIS of size about $n^{2/3}(\ln n)^7$.
+
+\paragraph{The construction.} Both distributions are stochastic block
+models~\cite{HollandLL83}: every vertex receives a hidden \emph{type}, and given
+the types, the edges are independent, with probabilities depending on the
+types of their endpoints. A type consists of a \emph{level}
+$i\in\{0,1,\dots,k\}$, where $k$ is the parameter of \cref{thm:main}, and a
+\emph{sign} in $\{+,-\}$. Level $0$ contains almost
+all vertices, all with sign $+$. Level $i\ge1$ contains about $ns^i$ vertices,
+where $s=n^{-1/(6k)}$, each with a uniformly random sign; the top level $k$ thus
+has about $n^{5/6}$ vertices. Two vertices are adjacent with probability $pW$,
+where $p=n^{-2/3}$ and the factor $W\in[0,1]$ depends on the two types (see
+\cref{fig:construction}):
+\begin{itemize}
+\item within a level, vertices of opposite signs are adjacent with probability
+$p$, and vertices of equal signs with the much smaller probability $pc_i$,
+where $c_i=(\ln n)^{-2}$ below the top level and $c_k=(\ln n)^{-6}$;
+\item between consecutive levels, $W=a(1-\gamma uv)$, where $a=(\ln n)^{-4}$ and
+$u,v\in\{\pm1\}$ are the two signs; thus opposite signs are slightly more
+likely to be adjacent, by a relative \emph{bias} $\gamma$. We use
+$\gamma=\theta=(\ln n)^{10}s$ for every pair of consecutive levels except the
+top pair $(k-1,k)$;
+\item for the top pair, $\gamma=0$ under $\cD_0$ and $\gamma=H=(\ln
+n)^{10}s^k=(\ln n)^{10}n^{-1/6}$ under $\cD_H$.
+\end{itemize}
+This is the only difference between the two distributions. All other pairs of
+levels are never adjacent.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[x=1cm,y=1cm,
+  box/.style={draw,minimum height=0.5cm,inner sep=1pt},
+  lab/.style={font=\small}]
+  \node[box,minimum width=5.6cm,fill=gray!12] at (0,0) {$+$};
+  \node[box,minimum width=1.7cm,fill=blue!10] at (-0.9,1.1) {$+$};
+  \node[box,minimum width=1.7cm,fill=red!10] at (0.9,1.1) {$-$};
+  \node at (0,2.05) {$\vdots$};
+  \node[box,minimum width=1.15cm,fill=blue!10] at (-0.63,2.9) {$+$};
+  \node[box,minimum width=1.15cm,fill=red!10] at (0.63,2.9) {$-$};
+  \node[box,minimum width=0.75cm,fill=blue!10] at (-0.43,4.0) {$+$};
+  \node[box,minimum width=0.75cm,fill=red!10] at (0.43,4.0) {$-$};
+  \foreach \y/\t in {0/{level $0$}, 1.1/{level $1$}, 2.9/{level $k-1$}, 4.0/{level $k$}}
+    \node[lab,anchor=east] at (-3.1,\y) {\t};
+  \foreach \y/\t in {0/{$\approx n$ vertices}, 1.1/{$\approx ns$}, 2.9/{$\approx ns^{k-1}$}, 4.0/{$\approx ns^k=n^{5/6}$}}
+    \node[lab,anchor=west] at (3.1,\y) {\t};
+\end{tikzpicture}
+
+\medskip
+{\small
+\begin{tabular}{lll}
+\toprule
+pair of vertices & edge probability & \\
+\midrule
+same level $i$, equal signs & $p\,c_i$ & $c_i=(\ln n)^{-2}$ for $i<k$, $c_k=(\ln n)^{-6}$\\
+same level, opposite signs & $p$ & \\
+levels $j-1$ and $j$, signs $u,v$ & $p\,a\,(1-\gamma_j\,uv)$ & $a=(\ln n)^{-4}$; $\gamma_j=\theta$ for $j<k$;\\
+ & & $\gamma_k=0$ under $\cD_0$, $\gamma_k=H$ under $\cD_H$\\
+all other pairs & $0$ & \\
+\bottomrule
+\end{tabular}}
+\caption{The block model. Top: the classes of vertices of each level and sign;
+the widths of the boxes indicate their sizes, and $s=n^{-1/(6k)}$. Bottom: the
+edge probabilities, with $p=n^{-2/3}$. Opposite signs are slightly more likely to
+be adjacent across consecutive levels. The two distributions differ only in the
+bias $\gamma_k$ between the top two levels.}
+\label{fig:construction}
+\end{figure}
+
+\paragraph{The greedy scan amplifies a weak bias.} Consider the greedy scan of
+an order, and for intuition think of a uniformly random order. The level-$0$
+vertices, which are almost all of the graph, quickly produce many accepted
+vertices, all of sign $+$. A level-$1$ vertex of sign $+$ is slightly less
+likely than one of sign $-$ to be adjacent to them, because of the bias
+$\theta$, and hence slightly more likely to be accepted. Within level $1$, an
+accepted vertex of sign $+$ blocks a fraction $p$ of the later vertices of sign
+$-$, but only a fraction $pc_1\ll p$ of the later vertices of sign $+$. So as
+soon as one sign is ahead by about $1/p$ acceptances, it shuts the other sign
+out for good. The levels are separated in time: level $i+1$ has a factor $s$
+fewer vertices than level $i$, so in the scan it becomes active only much
+later, when level $i$ already has a clear winner. This winner biases level
+$i+1$ in the same way, and so on up the hierarchy. Under $\cD_H$ the bias
+reaches the top level, whose winning sign then accumulates at least $(\ln
+n)^5/p$ acceptances (its vertices are only sparsely connected to each other).
+Under $\cD_0$ the top level has no bias; its two signs compete evenly, and
+together contribute only $O(\ln n/p)$ acceptances.
+
+To make this rigorous for the order chosen by the algorithm, we analyze the
+scan in that order while conditioning on everything that the algorithm has
+seen. The algorithm \emph{touches} few vertices (in a sense made precise
+in \cref{sec:hits}); when the turn of an untouched vertex comes, it behaves like
+a fresh random vertex, and the probability that it is accepted can be computed
+exactly. We follow a few quantities for each level through their \emph{drift},
+the expected change in one step of the scan, and control the fluctuations by
+martingale concentration. The analysis rests on an exact identity
+(\cref{lem:cancel}). Consider the probabilities that a fresh vertex of sign $+$
+and a fresh vertex of sign $-$ at level $i$ avoid the accepted vertices of their
+own level, and divide both by the factor that they have in common. The
+difference of the two normalized probabilities, which we call the
+\emph{availability gap}, has a drift that is \emph{exactly} proportional to the
+bias coming from the neighboring levels, with no contribution from the
+competition inside level $i$. Internal competition thus amplifies an existing
+imbalance but creates no drift of its own. Under $\cD_0$ the availability gap
+of the top level therefore only fluctuates, and the top level is so sparse that
+over the whole scan these fluctuations add up to a lead of only $O(\ln n/p)$
+acceptances. This holds with high probability for the order chosen by the
+algorithm, though not for all orders simultaneously.
+
+\paragraph{The queries barely see the bias.} The bias concerns the hidden
+signs at the top two levels. Most query answers are non-edges, and non-edges,
+too, carry information about types. Following Azarmehr, Behnezhad, Roghani and
+Rubinstein~\cite{AzarmehrBRR25}, we sample each pair in two stages. First the
+pair becomes a \emph{hit} (a ``pseudo-edge'' in the terminology
+of~\cite{AzarmehrBRR25}) with probability $p$, independently of all types; then
+a hit becomes an edge with probability $W$. A pair that is not a hit is a
+non-edge regardless of the types, so only hits are informative. An algorithm
+asking $q$ queries sees about $pq$ hits and touches few vertices at each high
+level.
+
+We then let an \emph{observer} watch the run of the algorithm and record
+extra information (\cref{sec:oracle}): all the levels; the hit coin of every
+queried pair; on each hit, a noisy product of the two signs from which the edge
+is generated; and, at certain moments, signs outright. The algorithm itself does
+not see this information, so its queries are unchanged, and any decision of the
+algorithm is a function of the observer's record; hence it suffices to show
+that the record is nearly identically distributed under the two distributions.
+The extra information is chosen so that the posterior distribution of the
+hidden signs keeps a simple form: up to
+normalization it is a product of factors $(1+\beta\,\xi\xi')$ over the links of a
+\emph{forest} on the hidden signs $\xi$, with $|\beta|\le\theta$, and only links
+between the top two levels depend on the unknown bias. Information about the
+bias must therefore travel along chains of links, and each link of strength
+$\theta$ damps it by a factor $\theta^2$---the squared-correlation phenomenon
+familiar from broadcasting on trees~\cite{KestenS66,EvansKPS00}. We measure
+information by the Fisher information with respect to the top-level bias,
+which is additive over an adaptive sequence of observations. The main
+difficulty is that observations in many different branches of the forest may
+all build up sensitivity at a common ancestor, so that their contributions
+could add up coherently. We handle this with a rule that discloses an ancestor
+once enough observations have accumulated below it, and with a potential
+function showing that accumulated sensitivity can be used only once
+(\cref{sec:info}).
+
+\paragraph{Where the exponent $4/3$ comes from.} The following heuristic
+explains the budget; we ignore logarithmic factors. Suppose that typical
+degrees are $d=np$, with $d$ still to be chosen, and that the top level is a
+fraction $z_k$ of all vertices. Two constraints compete.
+\begin{itemize}
+\item \emph{The algorithm must not steer the scan.} With $q$ queries the
+algorithm sees about $pq$ hits, and may learn the types of about $pq\,z_k$
+top-level vertices. By placing them early in its order, it can create an
+imbalance of about $p\cdot pq\,z_k=p^2q\,z_k$ between the availabilities of the
+two top-level signs (in units in which an imbalance of order one shuts the
+weaker sign out). A fresh top-level vertex arrives at each step of the scan
+with probability $z_k$, so over the $n$ steps this imbalance is integrated to a
+change of about $np\,z_k\cdot p^2q\,z_k=p^2q\cdot dz_k^2$ in the number of accepted
+top-level vertices, measured in units of $1/p$. A genuine top bias $\gamma$ acts
+like an imbalance of order $\gamma$ and changes this number by about
+$np\,z_k\gamma=dz_k\gamma$. We take $\gamma\approx z_k$ and $dz_k^2=1$: then the signal
+is of order one (up to logarithmic factors), while the influence of the
+algorithm is of order $p^2q$. This requires $q\lesssim p^{-2}=n^2/d^2$.
+\item \emph{The algorithm must not detect the bias.} Even if it learned the
+signs of all of the roughly $pq\,s$ level-$1$ vertices that it touches, each
+of them is connected to the top level only through a chain of links of
+strengths $\theta,\dots,\theta,H$, along which the squared correlation is about
+$\theta^{2(k-2)}H^2\approx s^{4k-4}$ (as $H\approx s^k$ and $\theta\approx s$).
+Charging this to each touched level-$1$ vertex suggests a total information of
+about $pq\,s\cdot s^{4k-4}=pq\,s^{4k-3}$. Since $s^{4k}=z_k^4=d^{-2}$, this is
+small when $q\lesssim d^2s^3/p\approx nd$.
+\end{itemize}
+Balancing $n^2/d^2$ against $nd$ gives $d=n^{1/3}$ and $q\approx n^{4/3}$.
+Interestingly, the same two quantities govern the algorithm
+of~\cite{MahabadiT26} described earlier: a prefix of length $t=n/d$ leaves
+remaining candidates of degree about $d$, and the two stages then cost about
+$t^2=n^2/d^2$ and $n^2/t=nd$ queries.
+Increasing the number $k$ of levels brings the loss $s^3=n^{-1/(2k)}$ closer to
+one, at the expense of logarithmic factors whose number grows with $k$; a
+choice of $k$ of order $\sqrt{\ln n/\ln\ln n}$ makes both losses of the form
+$\exp(O(\sqrt{\ln n\,\ln\ln n}))$. The bulk of
+the proof consists of showing that adaptivity, the many branches of the forest,
+and repeated observations of the same signs do not spoil these heuristics.
+
+\paragraph{The existential target.} Under both distributions, the plus
+vertices of the top level form a sparse random graph in which the greedy scan
+(in any fixed order) accepts about $n^{2/3}(\ln n)^7/6$ vertices; completing
+this to an MIS adds few vertices. Exhibiting this MIS, however, requires
+knowing the hidden types, which the algorithm cannot learn. This is why the
+existential target escapes our lower bound.
+
+\subsection{Related work}
+
+\paragraph{Query lower bounds for graph estimation.} Lower bounds for
+sublinear estimation problems on graphs are much better understood in the
+adjacency-list model, where a query asks for the $j$-th neighbor of a vertex.
+There, Behnezhad, Roghani and Rubinstein~\cite{BehnezhadRR23a} proved the
+first superlinear lower bound for estimating the size of a maximum matching,
+using correlation decay, which had not been used in sublinear lower bounds
+before; subsequent work~\cite{BehnezhadRR23,BehnezhadRR24} established much
+stronger lower bounds. In the adjacency-matrix model, an algorithm can learn the
+whole subgraph induced by a small vertex set, and it learns non-edges as well as
+edges; both features make lower bounds harder. Azarmehr, Behnezhad, Roghani and
+Rubinstein~\cite{AzarmehrBRR25} proved the first superlinear lower bound for
+estimating maximum matching size in this model, showing that the algorithm of
+Bhattacharya, Kiss and Saranurak~\cite{BhattacharyaKS23} is essentially optimal.
+Their notion of pseudo-edges, which neutralizes the information carried by
+non-edges, is a key ingredient of our proof.
+
+Several other features of our argument have precursors in this line of work.
+The constructions of~\cite{BehnezhadRR24,AzarmehrBRR25} are recursive
+hierarchies of levels, designed so that the advantage of the algorithm
+decreases as it explores deeper levels; in~\cite{AzarmehrBRR25} the deeper
+levels have sparser pseudo-edges. These works also single out discoveries that
+close a cycle or join two vertices already reached by the algorithm (the
+``spoiler vertices'' of~\cite{AzarmehrBRR25}, whose number is bounded through
+the number of such pairs; compare \cref{lem:hits}(c)), as well as vertices whose
+explored neighborhoods grow too large. Away from such ``spoiled'' vertices the
+explored structure is a forest, as already in~\cite{BehnezhadRR23a}. We handle
+the corresponding events differently: instead of excluding them, we disclose the
+signs involved and charge these disclosures to the information budget, which
+keeps the posterior distribution of all hidden signs on a forest
+(\cref{sec:oracle,sec:info}). Finally, \cite[Section~2.3]{AzarmehrBRR25}
+considers the simple two-stage sampling that we use (\cref{sec:pseudo}) and
+rejects it for their construction, because there the degrees of vertices with
+different hidden labels have different variances. No such correction is needed
+here, since our bound on the information covers everything that the algorithm
+observes. We are not aware of previous lower bounds for estimating the size of a
+maximal independent set beyond the easy linear one.
+
+\paragraph{What is new.} Besides the standard tools of \cref{sec:prelim} (the
+two-point method, Yao's principle, concentration inequalities, Fisher
+information with its chain rule, and the sum-product recursion), our proof
+builds on the pseudo-edges of~\cite{AzarmehrBRR25}, on hierarchies of levels as
+in~\cite{BehnezhadRR24,AzarmehrBRR25}, and on correlation decay as
+in~\cite{BehnezhadRR23a}. The new ingredients are the following.
+\begin{itemize}
+\item \emph{The problem.} To our knowledge, this is the first superlinear query
+lower bound for estimating the size of a maximal independent set. It applies to
+the ordered target, where the algorithm itself chooses, after seeing all of its
+answers, the order whose greedy set it estimates.
+\item \emph{Amplification by the greedy scan.} In our construction, the greedy
+scan itself turns a weak bias between consecutive levels into a large difference
+in the size of the greedy set. So a single block model with $k$ levels suffices,
+without the recursive embedding of whole instances used
+in~\cite{BehnezhadRR24,AzarmehrBRR25}, and the number of levels can grow
+with~$n$.
+\item \emph{The scan in an adversarial order.} We analyze the greedy scan in the
+order chosen by the algorithm through drifts computed from the actual counts. A
+key tool is an exact cancellation for the availability gap (\cref{lem:cancel}),
+a version of a classical urn martingale.
+\item \emph{Keeping the posterior on a forest.} Instead of excluding the events
+that would spoil a forest structure, we disclose the signs involved, so the
+posterior of all hidden signs stays on a forest. We then bound the Fisher
+information of these adaptive disclosures in two ways. Loads limit how often a
+hidden sign can be used before it is disclosed. A potential function shows that
+sensitivity accumulated from many branches can be used only once.
+\end{itemize}
+
+\paragraph{Greedy independent sets.} The greedy MIS of a random order (also
+known as the random greedy MIS) has been studied extensively. Its size on
+random graphs goes back to Grimmett and McDiarmid~\cite{GrimmettM75}, and the
+differential-equation method of Wormald~\cite{Wormald99} describes such greedy
+processes on random graphs in great generality. Our analysis uses the basic
+calculation behind these results---in a fixed order, a fresh vertex is accepted
+with probability $\prod(1-pW)$ over the previously accepted vertices---but must
+deal with an order chosen by an adversary who knows part of the randomness. On
+arbitrary graphs, Blelloch, Fineman and Shun~\cite{BlellochFS12} and Fischer
+and Noever~\cite{FischerN18} bounded the dependency depth of the random greedy
+MIS, which governs parallel implementations; the query depth of the recursive
+membership test is a different measure~\cite{Behnezhad21}, which is also
+logarithmic with high probability~\cite{MitrovicS26}.
+
+\paragraph{Information-theoretic tools.} We use Fisher
+information~\cite{Fisher25} (see~\cite{PolyanskiyW25} for a modern treatment)
+to bound how well an adaptive sequence of observations can tell the two
+distributions apart. The decay of information along chains of noisy sign
+observations is the phenomenon studied in broadcasting and reconstruction on
+trees~\cite{KestenS66,EvansKPS00}. Abbe and Boix-Adser\`a~\cite{AbbeB20} and
+Polyanskiy and Wu~\cite{PolyanskiyW19} developed information-percolation bounds
+for recovering signs from noisy pairwise observations on general graphs, and
+Mossel, Neeman and Sly~\cite{MosselNS15} showed that in sparse two-community
+block models below the Kesten--Stigum threshold not even the parameters of the
+model can be estimated. In our setting the observed pairs are chosen adaptively
+by the algorithm, which can concentrate its queries on a few vertices. We
+therefore do not use a reconstruction bound on a fixed graph, but instead
+arrange the observations so that the posterior lives on a forest, where it can
+be analyzed exactly by the sum-product recursion~\cite{Pearl88,KschischangFL01}.
+
+Adaptive queries to noisy products of hidden signs have also been analyzed in
+property testing. Yoshida~\cite{Yoshida11} proved a lower bound beyond the
+birthday paradox for testing 2-XOR instances in the bounded-degree model, and
+Chiplunkar, Kapralov, Khanna, Mousavifar and Peres~\cite{ChiplunkarKKMP18}
+analyzed a problem in which an algorithm explores a random regular graph whose
+edges carry either uniform labels or noisy products of hidden signs. In the
+adjacency-matrix model, He~\cite{He26} recently proved an adaptive lower bound
+for estimating the MAX-CUT value of dense graphs, by relating the distinguishing
+power of each query to the prediction, from the previous answers, of whether its
+endpoints lie in the same part of a hidden partition. In our setting even the
+null distribution contains informative links, and many disclosures may draw on
+the same hidden ancestor; the loads and the potential of \cref{sec:info} are
+designed for this.
+
+\subsection{Formal verification}\label{sec:formal}
+
+All results of this paper---\cref{thm:main}, \cref{cor:mean-intro} and
+\cref{prop:common}---have been formally verified in the Lean~4 proof
+assistant~\cite{deMouraU21}, using the Mathlib library~\cite{Mathlib20}. The
+formalization, of about $22{,}000$ lines, follows the proof presented here,
+with the same construction, and it proves all statements of this paper with the
+same constants. It states the query model
+exactly as in \cref{sec:model}: algorithms are measurable families of decision
+trees indexed by an arbitrary probability space of random coins, without any
+bound on the number of queries, and the expected cost is an integral over the
+coins. The development contains no unproved assertions and relies only on the
+standard axioms of Lean (propositional extensionality, the axiom of choice,
+and soundness of quotients). The remarks in \cref{sec:intro} on upper bounds,
+on success probability one and on growing approximation factors are not part of
+the formalization. The formalization is available at
+\url{https://github.com/dj3500/sublinear-mis-lower-bound-lean}, and
+\cref{app:lean} lists the Lean statements corresponding to the results of this
+paper.
+
+\subsection{Organization}
+
+\Cref{sec:prelim} introduces the query model and the tools that we use from
+prior work: concentration inequalities, the two-point method, Fisher
+information, and elementary facts about random signs on trees.
+\Cref{sec:construction} defines the two distributions, states the two main
+propositions (separation and indistinguishability), and derives
+\cref{thm:main} from them. \Cref{sec:caps,sec:hits,sec:scan} prove the
+separation proposition: \cref{sec:caps} collects properties shared by all
+independent sets, \cref{sec:hits} bounds how many vertices the queries can
+touch, and \cref{sec:scan} analyzes the greedy scan in the chosen order.
+\Cref{sec:oracle,sec:info} prove the indistinguishability proposition:
+\cref{sec:oracle} introduces the enhanced oracle and its forest of hidden
+signs, and \cref{sec:info} bounds the information. \Cref{sec:targets} treats
+the mean and existential targets, and \cref{sec:conclusion} concludes with open
+problems.
+
+%=============================================================================
+\section{Preliminaries}\label{sec:prelim}
+%=============================================================================
+
+\subsection{Conventions}
+
+We write $[n]=\{1,\dots,n\}$, $\ln$ for the natural logarithm, and $\ind[E]$ for
+the indicator of an event or condition $E$. A \emph{sign} is an element of
+$\{+1,-1\}$, and we write $+$ and $-$ for $+1$ and $-1$. A graph $G$ on $[n]$ is
+identified with its \emph{adjacency function}, which maps every unordered pair
+$\{x,y\}$ of distinct vertices to $1$ if $x$ and $y$ are adjacent and to $0$
+otherwise. An \emph{order} is a permutation $\pi$ of $[n]$; it lists the
+vertices as $\pi(1),\pi(2),\dots,\pi(n)$. In \cref{sec:construction} and later
+sections, $n$ is large and $L=\ln n$. Statements ``for all sufficiently large
+$n$'' are uniform in all other parameters (such as the number of levels of the
+construction and the algorithm) unless explicitly stated otherwise.
+
+\subsection{The query model}\label{sec:model}
+
+\begin{definition}[Decision trees]\label{def:tree}
+Let $\mathcal Y$ be a set of possible outputs. A \emph{decision tree} $T$ with
+outputs in $\mathcal Y$ is a finite rooted tree in which every internal node is
+labeled with a query, i.e., an unordered pair of distinct vertices, and has two
+children, one for each possible answer, and every leaf is labeled with an
+element of $\mathcal Y$. To run $T$ on a graph $G$, start at the root; at an
+internal node labeled $\{x,y\}$, move to the child corresponding to the answer
+$G(\{x,y\})$; when a leaf is reached, output its label $T(G)$. The \emph{cost}
+$\cost(T,G)$ is the number of internal nodes visited, and $\depth(T)$ is the
+maximum cost over all root-to-leaf paths.
+\end{definition}
+
+\begin{definition}[Randomized algorithms]\label{def:randomized}
+A \emph{randomized algorithm} consists of a probability space $(\Omega,\mu)$
+and a family $(T_\omega)_{\omega\in\Omega}$ of decision trees such that, for every
+graph $G$, the maps $\omega\mapsto\cost(T_\omega,G)$ and $\omega\mapsto T_\omega(G)$
+are measurable. On input $G$ the algorithm
+outputs the random variable $T_\omega(G)$, and its \emph{expected cost} on $G$ is
+$\E_{\omega\sim\mu}[\cost(T_\omega,G)]$.
+\end{definition}
+
+The coins $\omega$ select the decision tree in advance; this captures adaptive
+queries, arbitrary private randomness and unbounded computation. There is no
+uniform bound on the depths of the trees $T_\omega$. For the ordered target the
+output set is $\mathcal Y=\{\text{orders}\}\times\R$, and an output
+$(\pi,\Mhat)$ \emph{succeeds} on $G$ if $\MG(\pi)\le\Mhat\le A\MG(\pi)$. A
+decision tree with outputs in $\{0,1\}$ is called a \emph{test}. A query that
+has already been asked can be answered from memory, so we may restrict
+attention to trees without repetitions:
+
+\begin{fact}\label{fact:norepeat}
+For every decision tree $T$ there is a decision tree $T'$, no root-to-leaf path
+of which repeats a query, such that $T'(G)=T(G)$ and $\cost(T',G)\le\cost(T,G)$
+for every graph $G$, and $\depth(T')\le\depth(T)$.
+\end{fact}
+
+\subsection{Greedy sets}
+
+For an order $\pi$, the \emph{greedy scan} of $\pi$ visits $\pi(1),\dots,\pi(n)$
+in turn and \emph{accepts} a vertex if none of its neighbors was accepted
+before. The accepted vertices form the \emph{greedy set} of $\pi$, of size
+$\MG(\pi)$.
+
+\begin{fact}\label{fact:greedy}
+\begin{enumerate}[label=(\alph*)]
+\item The greedy set of every order is an MIS, and every MIS $I$ is the greedy
+set of every order that lists the members of $I$ first.
+\item If every vertex of $G$ has degree at most $\Delta$, then every MIS has at
+least $n/(\Delta+1)$ vertices, because every vertex is in the MIS or adjacent
+to one of its members.
+\end{enumerate}
+\end{fact}
+
+\subsection{Concentration inequalities}
+
+We use two standard tail bounds, both based on exponential moments as
+in~\cite{Chernoff52,Hoeffding63,Azuma67}.
+
+\begin{lemma}[Chernoff bound]\label{lem:chernoff}
+Let $X$ be a sum of independent indicator variables with $\E X\le\mu$. Then
+$\Pr[X\ge2\mu]\le(e/4)^{\mu}$.
+\end{lemma}
+
+\begin{proof}
+If $X=\sum_j\ind[E_j]$ with $\Pr[E_j]=p_j$, then $\E\,2^X=\prod_j(1+p_j)\le
+e^{\sum_jp_j}\le e^\mu$, and by Markov's inequality
+$\Pr[X\ge2\mu]=\Pr[2^X\ge4^\mu]\le e^\mu/4^\mu$.
+\end{proof}
+
+\begin{lemma}[Maximal Azuma--Hoeffding inequality]\label{lem:azuma}
+Let $V_1,\dots,V_N$ be random variables adapted to a filtration
+$\cF_0\subseteq\cF_1\subseteq\cdots\subseteq\cF_N$, such that
+$\E[V_j\mid\cF_{j-1}]=0$ and $|V_j|\le b$ for all $j$. Then for every $w>0$,
+\[
+  \Pr\Bigl[\max_{m\le N}\Bigl|\sum_{j\le m}V_j\Bigr|\ge w\Bigr]
+  \le 2N\exp\Bigl(-\frac{w^2}{2Nb^2}\Bigr).
+\]
+\end{lemma}
+
+\begin{proof}
+By convexity, $e^{\lambda x}$ lies below its chord on $[-b,b]$, so
+$\E[e^{\lambda V_j}\mid\cF_{j-1}]\le\cosh(\lambda b)\le e^{\lambda^2b^2/2}$.
+Iterating, $\E\,e^{\pm\lambda\sum_{j\le m}V_j}\le e^{m\lambda^2b^2/2}\le
+e^{N\lambda^2b^2/2}$ for $m\le N$. Markov's inequality with $\lambda=w/(Nb^2)$
+gives $\Pr[|\sum_{j\le m}V_j|\ge w]\le2e^{-w^2/(2Nb^2)}$ for each $m\ge1$, and a
+union bound over $m\in\{1,\dots,N\}$ completes the proof (for $m=0$ the sum is
+zero).
+\end{proof}
+
+\subsection{The two-point method}\label{sec:twopoint}
+
+The following lemma packages Le Cam's two-point method~\cite{LeCam73,Yu97} in
+the form we need. It is stated for a general \emph{target} $\tau(G,y)\ge0$,
+depending on the graph and on the output $y=(\pi,\Mhat)$; the output succeeds
+if $\tau(G,y)\le\Mhat\le A\,\tau(G,y)$. For the ordered target
+$\tau(G,y)=\MG(\pi)$, and for the mean target $\tau(G,y)=\Mbar(G)$.
+
+\begin{lemma}[Two-point lemma]\label{lem:twopoint}
+Let $\cG$ be a class of graphs, $A\ge1$, $q\ge1$ an integer and $\kappa\in\R$.
+Let $\cD_0,\cD_1$ be probability distributions over graphs, and let
+$\eps,\eta\ge0$ be such that:
+\begin{enumerate}[label=(\roman*)]
+\item\label{it:tp-sep} for every decision tree $T$ with outputs in
+$\{\text{orders}\}\times\R$ and $\depth(T)\le q$,
+\[
+  \Pr_{G\sim\cD_0}\bigl[G\in\cG\text{ and }A\,\tau(G,T(G))\le\kappa\bigr]\ge1-\eps,
+  \qquad
+  \Pr_{G\sim\cD_1}\bigl[G\in\cG\text{ and }\tau(G,T(G))>\kappa\bigr]\ge1-\eps;
+\]
+\item\label{it:tp-ind} for every test $T$ with $\depth(T)\le q$,
+$\bigl|\Pr_{\cD_1}[T(G)=1]-\Pr_{\cD_0}[T(G)=1]\bigr|\le\eta$.
+\end{enumerate}
+Let $0<\delta\le1/2$ satisfy $\eta+4\eps<\delta$. Then every randomized algorithm
+that succeeds with probability at least $1/2+\delta$ on every $G\in\cG$ has expected
+cost greater than $\delta q/2$ on some $G\in\cG$.
+\end{lemma}
+
+\begin{proof}
+Suppose, to the contrary, that the expected cost is at most $\delta q/2$ on every
+$G\in\cG$. Replace each tree $T_\omega$ by its truncation $T'_\omega$ at depth $q$:
+every node at depth $q$ that is not a leaf becomes a leaf with an arbitrary fixed
+output. Then $T'_\omega(G)=T_\omega(G)$ whenever $\cost(T_\omega,G)\le q$, and by
+Markov's inequality $\Pr_\omega[\cost(T_\omega,G)>q]\le\delta/2$. Hence the
+truncated algorithm succeeds with probability at least $\psi:=1/2+\delta/2$ on every
+$G\in\cG$.
+
+Fix $\omega$ and write $T=T'_\omega$ and $T(G)=(\pi,\Mhat)$. Let $S_\omega(G)$ be the
+event that $G\in\cG$ and the output succeeds, and let $E_\omega(G)$ be the event
+$\Mhat>\kappa$. On the event in~\ref{it:tp-sep} for $\cD_0$, success implies
+$\Mhat\le A\tau\le\kappa$, so $E_\omega$ fails; on the event in~\ref{it:tp-sep}
+for $\cD_1$, success implies $\Mhat\ge\tau>\kappa$, so $E_\omega$ holds. Therefore
+\[
+  \Pr_{\cD_0}[S_\omega]\le1-\Pr_{\cD_0}[E_\omega]+\eps,\qquad
+  \Pr_{\cD_1}[S_\omega]\le\Pr_{\cD_1}[E_\omega]+\eps .
+\]
+The event $E_\omega$ is decided by a test of depth at most $q$ (replace each leaf
+label $(\pi,\Mhat)$ by $\ind[\Mhat>\kappa]$), so by~\ref{it:tp-ind},
+$\Pr_{\cD_0}[S_\omega]+\Pr_{\cD_1}[S_\omega]\le1+2\eps+\eta$ for every $\omega$.
+Averaging over $\omega$ and exchanging the order of the two expectations,
+\[
+  1+2\eps+\eta\ \ge\ \sum_{b\in\{0,1\}}\E_{G\sim\cD_b}\bigl[\Pr_\omega[S_\omega(G)]\bigr]
+  \ \ge\ 2\psi(1-\eps)\ \ge\ 2\psi-2\eps = 1+\delta-2\eps,
+\]
+where we used that $\Pr_\omega[S_\omega(G)]\ge\psi$ when $G\in\cG$, that
+$\Pr_{\cD_b}[G\in\cG]\ge1-\eps$ by~\ref{it:tp-sep}, and that $\psi\le1$. This gives
+$\delta\le\eta+4\eps$, a contradiction.
+\end{proof}
+
+\subsection{Fisher information}\label{sec:fisher}
+
+Let $\cO$ be a finite set and let $(P_h)_{h\in J}$ be a family of probability
+distributions on $\cO$, indexed by an interval $J\subseteq\R$, such that the
+support $\{o:P_h(o)>0\}$ does not depend on $h$ and every $P_h(o)$ is
+differentiable in $h$. The \emph{score} of an outcome $o$ in the support is
+$\partial_h\ln P_h(o)$, and the \emph{Fisher information}~\cite{Fisher25} is its
+mean square,
+\[
+  \cI(h)=\sum_{o}P_h(o)\bigl(\partial_h\ln P_h(o)\bigr)^2 .
+\]
+We need two standard facts, \cref{lem:fisher-test,lem:chain}; see,
+e.g.,~\cite{PolyanskiyW25} for background.
+
+\begin{lemma}\label{lem:fisher-test}
+\begin{enumerate}[label=(\alph*)]
+\item The score has mean zero: $\sum_oP_h(o)\,\partial_h\ln P_h(o)=0$.
+\item For every event $E\subseteq\cO$, $|\partial_hP_h(E)|\le\frac12\sqrt{\cI(h)}$.
+Consequently, if $[0,H]\subseteq J$, then
+$|P_H(E)-P_0(E)|\le\frac{H}{2}\sup_{0\le h\le H}\sqrt{\cI(h)}$.
+\item Let $(P^{(l)}_h)_h$, for $l$ in a finite index set, be families as above (on
+possibly different finite sets), with Fisher informations $\cI^{(l)}$, let $E_l$
+be an event for each $l$, and let $w_l\ge0$ be weights with $\sum_lw_l=1$ that do
+not depend on $h$. Then
+\[
+  \Bigl|\sum_lw_l\bigl(P^{(l)}_H(E_l)-P^{(l)}_0(E_l)\bigr)\Bigr|
+  \le\frac H2\sup_{0\le h\le H}\Bigl(\sum_lw_l\,\cI^{(l)}(h)\Bigr)^{1/2}.
+\]
+\end{enumerate}
+\end{lemma}
+
+\begin{proof}
+Write $\sigma_h(o)=\partial_h\ln P_h(o)$. Part~(a) follows by differentiating
+$\sum_oP_h(o)=1$. For~(b), by~(a) and the Cauchy--Schwarz inequality,
+\[
+  |\partial_hP_h(E)|=\bigl|\E_h[\ind_E\,\sigma_h]\bigr|
+  =\bigl|\E_h[(\ind_E-P_h(E))\,\sigma_h]\bigr|
+  \le\sqrt{P_h(E)(1-P_h(E))}\,\sqrt{\cI(h)}\le\tfrac12\sqrt{\cI(h)},
+\]
+and integrating over $[0,H]$ gives the second claim. For~(c), bound the
+derivative of $\sum_lw_lP^{(l)}_h(E_l)$ by $\frac12\sum_lw_l\sqrt{\cI^{(l)}(h)}$
+using~(b), and use $\sum_lw_l\sqrt{x_l}\le(\sum_lw_lx_l)^{1/2}$.
+\end{proof}
+
+The second fact is the \emph{chain rule} (see also~\cite{Zamir98}): Fisher
+information adds up over an adaptively chosen sequence of observations. Consider an experiment that
+produces a sequence $o=(y_1,\dots,y_N)$ of binary observations, of bounded
+length, as follows. A fixed rule, which does not depend on $h$, decides after
+each prefix $(y_1,\dots,y_{j-1})$ whether to stop and, if not, which observation
+to make next; the $j$-th observation then has a conditional distribution
+$P_h(y_j\mid y_1,\dots,y_{j-1})$, differentiable in $h$ with support independent
+of $h$. Let $\sigma_j=\partial_h\ln P_h(y_j\mid y_1,\dots,y_{j-1})$ be the
+\emph{conditional score} of the $j$-th observation.
+
+\begin{lemma}[Chain rule]\label{lem:chain}
+In this setting, the score of the outcome is $\sum_j\sigma_j$, and
+\[
+  \cI(h)=\E_h\Bigl[\sum_j\sigma_j^2\Bigr]
+  =\E_h\Bigl[\sum_j\E_h\bigl[\sigma_j^2\mid y_1,\dots,y_{j-1}\bigr]\Bigr].
+\]
+\end{lemma}
+
+\begin{proof}
+The probability of an outcome is the product of its conditional probabilities,
+so its score is $\sum_j\sigma_j$. By \cref{lem:fisher-test}(a) applied to the
+conditional distribution, $\E_h[\sigma_j\mid y_1,\dots,y_{j-1}]=0$; hence the cross
+terms $\E_h[\sigma_i\sigma_j]$, $i<j$, vanish.
+\end{proof}
+
+\subsection{Random signs on trees}\label{sec:signs}
+
+A random sign $\xi$ has \emph{field} $w\in\R$ if
+$\Pr[\xi=\sigma]=e^{\sigma w}/(e^w+e^{-w})$ for $\sigma=\pm1$; equivalently,
+$w=\frac12\ln(\Pr[\xi=+]/\Pr[\xi=-])$. Then $\E\xi=\tanh w$. We write
+$\artanh x=\frac12\ln\frac{1+x}{1-x}$ for $|x|<1$, so that a sign with mean $m$
+has field $\artanh m$.
+
+A \emph{link} of strength $\beta\in(-1,1)$ between two signs $\sigma$ and $\xi$
+is a factor $1+\beta\sigma\xi$ in a probability distribution. Since
+\begin{equation}\label{eq:link-exp}
+  1+\beta\sigma\xi=\sqrt{1-\beta^2}\,\exp\bigl(\sigma\xi\artanh\beta\bigr)
+  \qquad(\sigma,\xi\in\{\pm1\}),
+\end{equation}
+a link shifts fields: if, apart from the link, $\xi$ has field $w$, then
+conditional on $\sigma$ it has field $w+\sigma\artanh\beta$. Conversely, summing
+$\xi$ out,
+\begin{equation}\label{eq:message}
+  \sum_{\xi=\pm1}e^{w\xi}(1+\beta\sigma\xi)=(e^w+e^{-w})\bigl(1+\beta\sigma\tanh w\bigr),
+\end{equation}
+so a link transmits to $\sigma$ an effective link of strength $\beta\tanh w$. In
+a tree-structured model (a product of links over the edges of a tree, possibly
+with some signs fixed), applying~\eqref{eq:message} from the leaves upward
+computes all marginals; this is the sum-product (belief propagation)
+algorithm~\cite{Pearl88,KschischangFL01}.
+
+The following example explains a weighting that will appear in
+\cref{sec:info}. Let $\xi_0,\xi_1,\dots,\xi_j$ be signs with distribution
+proportional to $\prod_{i=1}^j(1+\beta_i\xi_{i-1}\xi_i)$. Under this distribution
+$\xi_0$ and the $j$ products $\xi_{i-1}\xi_i$ are independent signs, with means $0$
+and $\beta_1,\dots,\beta_j$, so $\E[\xi_0\xi_j]=\beta_1\beta_2\cdots\beta_j$: the
+correlation decays geometrically along the chain. Now let
+$\beta_1=\dots=\beta_{j-1}=\beta$ be fixed, and let the last strength $\beta_j=h$ be a
+parameter. Observing $\xi_0$ alone gives no information about $h$, since $\xi_0$ is
+a uniform sign whatever $h$ is. Given $\xi_0$, the sign $\xi_j$ equals $\pm1$ with
+probabilities $(1\pm u)/2$, where $u=\beta^{j-1}h\,\xi_0$ is its conditional mean.
+So the score of the observation $\xi_j=y$ is $y\,\partial_hu/(1+yu)$, and its
+Fisher information is $(\partial_hu)^2/(1-u^2)=\beta^{2(j-1)}/(1-u^2)\approx\beta^{2(j-1)}$.
+What matters is thus the \emph{squared} correlation
+$\beta^{2(j-1)}=\E[\xi_0\xi_{j-1}]^2$ between $\xi_0$ and the near end $\xi_{j-1}$
+of the $h$-dependent link, as in the theory of broadcasting on
+trees~\cite{KestenS66,EvansKPS00}; the correlation $\E[\xi_0\xi_j]=\beta^{j-1}h$
+itself vanishes at $h=0$. The range $[0,H]$ of the parameter enters only when
+the information is converted into a bound on the difference of probabilities,
+through the factor $H$ in \cref{lem:fisher-test}(b).
+
+We will also use the following elementary inequalities.
+
+\begin{fact}\label{fact:calc}
+\begin{enumerate}[label=(\alph*)]
+\item If $|x|\le1/2$, then $|\artanh x|\le2|x|$ and $\frac{d}{dx}\artanh x=\frac1{1-x^2}\le2$.
+\item The functions $\tanh$ and $\sech^2=1-\tanh^2$ are $1$-Lipschitz, and the
+function $w\mapsto e^w/(e^w+e^{-w})$ is $\frac12$-Lipschitz.
+\item If $0\le q\le1/2$, then $\ln(1-q)\ge-2q$; hence $(1-q)^m\ge e^{-2qm}$.
+\item If $1/2\le y\le x\le1$, then $x-y\le\ln(x/y)\le2(x-y)$.
+\item If $0\le x\le1$, then $e^x-1\le2x$.
+\end{enumerate}
+\end{fact}
+
+\subsection{Pseudo-edges}\label{sec:pseudo}
+
+Our distributions are \emph{stochastic block models}~\cite{HollandLL83}: each
+vertex has a hidden type, and given the types the pairs are adjacent
+independently, with probability depending on the two types. In the
+adjacency-matrix model a non-edge can carry information about the types: if
+pairs of some types are more likely to be adjacent than others, a non-edge makes
+those types slightly less likely. With nearly $n^{4/3}$ queries, almost all of
+which are answered by non-edges, such small effects could add up.
+
+Azarmehr, Behnezhad, Roghani and Rubinstein~\cite{AzarmehrBRR25} neutralize them
+by generating the graph in two stages, which they call \emph{pseudo-edges} and
+real edges. We use this idea in the following form. If every pair is adjacent
+with probability $p\,W$, where $p$ is the same for all pairs and $W\in[0,1]$
+depends on the types, then we may first mark each pair as a \emph{hit} with
+probability $p$, independently of everything else, and then turn each hit into
+an edge with probability $W$. A pair that is not a hit is a non-edge whatever
+the types are. Hence an answer ``non-edge'' to a query that is not a hit reveals
+nothing about the types, and we may even reveal to the algorithm which queried
+pairs are hits. Only the few hits need to be analyzed.
+
+%=============================================================================
+\section{The two distributions}\label{sec:construction}
+%=============================================================================
+
+\subsection{Parameters}\label{sec:params}
+
+Let $n$ be large, $L=\ln n$, and fix an integer $k$ with
+\begin{equation}\label{eq:k-range}
+  2\le k\le\sqrt{L/\ln L}.
+\end{equation}
+All asymptotic statements below are uniform over this range of $k$. We use the
+parameters in \cref{tab:params}.
+
+\begin{table}[ht]
+\centering
+\renewcommand{\arraystretch}{1.25}
+\begin{tabular}{lll}
+\toprule
+symbol & value & role\\
+\midrule
+$d$ & $n^{1/3}$ & degree scale \\
+$p$ & $d^{-2}=n^{-2/3}$ & probability that a pair is a hit \\
+$s$ & $n^{-1/(6k)}$ & ratio of consecutive level sizes \\
+$z_i$ & $s^i$ for $1\le i\le k$, and $z_0=1-\sum_{i=1}^kz_i$ & fraction of vertices at level $i$\\
+$c_i$ & $L^{-2}$ for $0\le i<k$, and $c_k=L^{-6}$ & same-sign factor within level $i$\\
+$a$ & $L^{-4}$ & factor between consecutive levels\\
+$\theta$ & $L^{10}s$ & bias below the top pair of levels\\
+$H$ & $L^{10}s^k$ & top bias under the alternative\\
+\bottomrule
+\end{tabular}
+\caption{Parameters of the construction.}
+\label{tab:params}
+\end{table}
+
+We will use the following identities and estimates repeatedly.
+\begin{enumerate}[label=(P\arabic*)]
+\item\label{P1} $np=d$, $np^2=1/d$, and $s^k=n^{-1/6}=d^{-1/2}$. Hence $z_k=d^{-1/2}$,
+$dz_k^2=1$, $\sqrt d\,z_k=1$ and $s^{4k}=p$.
+\item\label{P2} $\ln(1/s)=L/(6k)\ge\sqrt{L\ln L}/6$ by~\eqref{eq:k-range}. Hence for
+every fixed $m$ we have $s\le L^{-m}$ as soon as $\sqrt{L/\ln L}\ge6m$. In particular,
+for large $n$: $s\le L^{-14}$, so $\theta\le L^{-4}$, $2\theta\le1/L$, $H\le\theta$, and
+$z_0\ge3/4$.
+\end{enumerate}
+The number $s$ is thus smaller than any fixed power of $1/L$; for the choice
+$k=\lfloor\sqrt{L/\ln L}\rfloor$ that optimizes \cref{thm:main}, it is
+$n^{-o(1)}$.
+
+\subsection{Types, kernel and the two distributions}
+
+\begin{definition}[Types]\label{def:types}
+A \emph{type} is a pair $(i,u)$ of a level $i\in\{0,\dots,k\}$ and a sign
+$u\in\{+,-\}$. The \emph{type distribution} $\mu$ gives type $(0,+)$ probability
+$z_0$, type $(0,-)$ probability $0$, and each of $(i,+)$ and $(i,-)$ probability
+$z_i/2$ for $i\ge1$. In other words, a vertex has level $i$ with probability
+$z_i$; level-$0$ vertices have sign $+$, and other vertices have a uniformly random
+sign.
+\end{definition}
+
+\begin{definition}[Kernel]\label{def:kernel}
+For $h\in[0,H]$ let $\gamma_i=\theta$ for $1\le i<k$ and $\gamma_k=h$. For types
+$\tau=(i,u)$ and $\nu=(j,v)$ let
+\begin{equation}\label{eq:kernel}
+  W_{\tau\nu}=
+  \begin{cases}
+    c_i & \text{if } i=j \text{ and } u=v,\\
+    1 & \text{if } i=j \text{ and } u\ne v,\\
+    a\,(1-\gamma_{\max(i,j)}\,uv) & \text{if } |i-j|=1,\\
+    0 & \text{if } |i-j|\ge2.
+  \end{cases}
+\end{equation}
+\end{definition}
+
+All values of $W$ lie in $[0,1]$. Pairs at levels $0$ and $1$ have
+$W=a(1-\theta v)$, where $v$ is the sign of the level-$1$ endpoint: level-$1$
+vertices of sign $+$ have fewer neighbors at level $0$. The kernel depends on
+$h$ only through pairs at levels $k-1$ and $k$.
+
+\begin{definition}[The distributions $\cD_h$]\label{def:Dh}
+For $h\in[0,H]$, a \emph{world} consists of:
+\begin{itemize}
+\item a type $\tau(x)$ for every vertex $x$, drawn independently from $\mu$;
+\item a \emph{hit bit} $\mathsf H_e\in\{0,1\}$ for every pair $e$, equal to $1$ with
+probability $p$, independently of each other and of the types;
+\item a \emph{retention bit} $\mathsf R_e\in\{0,1\}$ for every pair $e=\{x,y\}$, equal to
+$1$ with probability $W_{\tau(x)\tau(y)}$, independently for all pairs given the
+types.
+\end{itemize}
+The graph of the world has edge set $\{e:\mathsf H_e\mathsf R_e=1\}$, and $\cD_h$ is the
+distribution of this graph. A pair $e$ with $\mathsf H_e=1$ is called a \emph{hit}. We
+call $\cD_0$ the \emph{null distribution} and $\cD_H$ the \emph{alternative}. We
+write $\Pr_h$ and $\E_h$ for probabilities and expectations over the world with
+parameter $h$.
+\end{definition}
+
+Given the types, each pair is an edge with probability $pW_{\tau\nu}$,
+independently, so $\cD_h$ is a stochastic block model; the hit bits implement the
+pseudo-edges of \cref{sec:pseudo}. The \emph{levels} of the vertices, being part
+of the types, have the same distribution under every $\cD_h$, and so do the hit
+bits. Note that even under $\cD_0$ there are edges between levels $k-1$ and $k$;
+only their dependence on the signs disappears.
+
+\subsection{Reading the scales}\label{sec:scales}
+
+The following heuristics explain the choice of parameters; they are not used in
+the proofs. It is convenient to measure numbers of accepted vertices in units of
+$1/p$: a set of $x/p$ accepted vertices of one sign at level $i$ blocks a
+fraction $1-(1-p)^{x/p}\approx1-e^{-x}$ of the later candidates of the opposite
+sign at that level. We write $\MG(\pi)$ in these units as $p\,\MG(\pi)$.
+
+\begin{itemize}
+\item \emph{Independent sets are small.} An independent set contains at most
+about $6L/(pc_i)$ vertices of each type at level $i$, because a larger set of
+vertices of one type contains an edge with overwhelming probability; and it
+cannot contain more than $10L/p$ vertices of each of the two signs of a level,
+because two such sets would be joined by an edge (\cref{lem:caps}). In particular
+$p\,|I|=O(kL^3+L^7)$ for every independent set $I$.
+\item \emph{Time scales.} In the first $t$ positions of an order, about $tz_i$
+vertices of level $i$ appear. Acceptances at level $i$ start to block each other
+at about $U_i\approx1/(pz_i)$ positions. Since $z_{i+1}=sz_i$, level $i+1$
+becomes active a factor $1/s$ later than level $i$.
+\item \emph{Gain per level.} Once level $i-1$ has a lead of order $1/p$ for one
+sign, a fresh level-$i$ vertex of the favored sign is more likely, by a relative
+amount of order $a\gamma_i$, to avoid the accepted vertices of level $i-1$. For
+$i<k$ this is $a\theta=L^6s$. By time $T_i\approx a/(pz_{i+1})=1/(pz_iL^4s)$,
+still far before level $i+1$ becomes active, this advantage has produced about
+$pT_iz_i\cdot a\theta\approx L^2$ (in units of $1/p$) more acceptances of the
+favored sign---far more than the $10L$ that suffice to shut the other sign out.
+\item \emph{The top level.} Over the whole scan, the gain at the top level is
+$pnz_k\cdot aH=dz_k\cdot L^6z_k=L^6$ under $\cD_H$, by~\ref{P1}. Under $\cD_0$
+there is no bias at the top level, and its two signs together contribute only
+$O(L)$.
+\item \emph{The powers of $L$.} They leave room between these scales. With
+$c_i=L^{-2}$, the levels below the top contribute only $O(kL^3)$ to
+$p\,\MG(\pi)$; with $a=L^{-4}$, the accepted vertices of a level then block only a
+fraction $O(aL^3)=O(1/L)$ of the candidates at the neighboring levels; and
+$\theta=L^{10}s$ makes the gain per level $L^2$. At the top level,
+$c_k=L^{-6}$ allows one sign to accumulate $L^5$ acceptances (in units of
+$1/p$) without blocking itself, as $c_kL^5=1/L$, and $H=L^{10}s^k$ makes the gain
+$L^6$; the resulting $L^5$ exceeds the contribution $O(kL^3)$ of the lower
+levels by a factor larger than any constant $A$. The quantities $\rho=L\theta$
+and $\omega=L^2\theta$ of \cref{sec:oracle,sec:info} insert further factors of
+$L$ for the information bound.
+\end{itemize}
+
+\subsection{The query budget and the two main propositions}
+
+The query budget is
+\begin{equation}\label{eq:budget}
+  q=\bigl\lfloor n^{4/3-1/(2k)}L^{-24k}\bigr\rfloor=\bigl\lfloor p^{-2}s^3L^{-24k}\bigr\rfloor .
+\end{equation}
+In $q$ queries, the expected number of hits is at most $pq$. We set $r=p^2q$,
+which is $pq$ in units of $1/p$, and record that
+\begin{equation}\label{eq:r}
+  r=p^2q\le s^3L^{-24k}\le1,
+  \qquad
+  pq\,z_i\ge pq\,z_k\ge\tfrac12e^{L/8}\quad\text{for all }i,
+\end{equation}
+for large $n$. The second bound holds because $pqz_k\ge\frac12p^{-1}s^{k+3}L^{-24k}
+=\frac12n^{1/2-1/(2k)}L^{-24k}\ge\frac12n^{1/4}e^{-24\sqrt{L\ln L}}$.
+
+\begin{proposition}[Separation]\label{prop:separation}
+For all sufficiently large $n$, every $k$ in the range~\eqref{eq:k-range}, and
+every decision tree $T$ of depth at most $q$ whose leaves are labeled with orders,
+writing $\pi=T(G)$ for the order output on $G$:
+\begin{align*}
+  \Pr_{G\sim\cD_0}\bigl[G\in\cG_n\text{ and }p\,\MG(\pi)\le77kL^3\bigr]&\ge1-4n^{-16},\\
+  \Pr_{G\sim\cD_H}\bigl[G\in\cG_n\text{ and }p\,\MG(\pi)\ge L^5\bigr]&\ge1-4n^{-16}.
+\end{align*}
+\end{proposition}
+
+\begin{proposition}[Indistinguishability]\label{prop:indist}
+For all sufficiently large $n$, every $k$ in the range~\eqref{eq:k-range}, and
+every test $T$ of depth at most $q$,
+\[
+  \bigl|\Pr_{G\sim\cD_H}[T(G)=1]-\Pr_{G\sim\cD_0}[T(G)=1]\bigr|\le\frac{100}{L}.
+\]
+\end{proposition}
+
+\Cref{prop:separation} is proved in \cref{sec:scan} (using
+\cref{sec:caps,sec:hits}), and \cref{prop:indist} in \cref{sec:info} (using
+\cref{sec:oracle}).
+
+\subsection{Proof of the main theorem}\label{sec:main-proof}
+
+\begin{proof}[Proof of \cref{thm:main} from \cref{prop:separation,prop:indist}]
+Let $n$ be large and $k$ in the range~\eqref{eq:k-range}. We apply
+\cref{lem:twopoint} with $\cG=\cG_n$, $\cD_0$ and $\cD_1=\cD_H$, the ordered
+target $\tau(G,(\pi,\Mhat))=\MG(\pi)$, the budget $q$ of~\eqref{eq:budget},
+$\kappa=L^4/p$, $\eps=4n^{-16}$ and $\eta=100/L$. Condition~\ref{it:tp-sep} holds by
+\cref{prop:separation}: under $\cD_0$ we have $A\,\MG(\pi)\le77AkL^3/p\le\kappa$,
+since $77Ak\le77A\sqrt L\le L$ for large $n$, and under $\cD_H$ we have
+$\MG(\pi)\ge L^5/p>\kappa$. Condition~\ref{it:tp-ind} holds by
+\cref{prop:indist}, and $\eta+4\eps<\delta$ for large $n$. Hence every algorithm
+as in the theorem has expected cost greater than $\delta q/2$ on some $G\in\cG_n$.
+Writing $R=n^{4/3-1/(2k)}L^{-24k}$, we have $R\ge2$ for large $n$, so
+$q=\lfloor R\rfloor\ge R/2$, and the expected cost exceeds $\delta R/4$. This
+proves the second statement of the theorem.
+
+For the first statement, let $u=\sqrt{L/\ln L}$ and $k=\lfloor u\rfloor$, so that
+$2\le k\le u<k+1\le2k$ for large $n$. Then $L/(2k)\le L/u=\sqrt{L\ln L}$ and
+$24k\ln L\le24u\ln L=24\sqrt{L\ln L}$, and therefore
+\[
+  R=n^{4/3}\exp\Bigl(-\frac{L}{2k}-24k\ln L\Bigr)\ge n^{4/3}\exp\bigl(-25\sqrt{L\ln L}\bigr).
+  \qedhere
+\]
+\end{proof}
+
+%=============================================================================
+\section{Independent sets in the block model}\label{sec:caps}
+%=============================================================================
+
+For a set $I$ of vertices and a type $(i,u)$, let $X_{i,u}(I)$ be the number of
+vertices of type $(i,u)$ in $I$. The following lemma shows that independent sets
+are small in a strong, uniform sense.
+
+\begin{lemma}[Caps on independent sets]\label{lem:caps}
+Let $h\in[0,H]$. For all sufficiently large $n$, with probability at least
+$1-3n^{-17}$ over the world, every independent set $I$ of $G$ satisfies, for every
+level $i$,
+\begin{align}
+  p\,\bigl(X_{i,+}(I)+X_{i,-}(I)\bigr)&\le12L/c_i, \label{eq:cap-mass}\\
+  p\,\min\bigl(X_{i,+}(I),X_{i,-}(I)\bigr)&\le10L. \label{eq:cap-min}
+\end{align}
+\end{lemma}
+
+The second inequality says that once one sign of a level has more than $10L/p$
+members in an independent set, the other sign has at most $10L/p$ members.
+
+\begin{proof}
+Condition on the types. Fix a type $(i,u)$ and let $m=\lceil6L/(pc_i)\rceil$. For a
+fixed set $S$ of $m$ vertices of type $(i,u)$, the $\binom m2$ pairs inside $S$ are
+non-edges independently, each with probability $1-pc_i$. By a union bound over at
+most $n^m$ such sets, the probability that some independent set contains $m$
+vertices of type $(i,u)$ is at most
+\[
+  n^m(1-pc_i)^{\binom m2}\le\exp\Bigl(mL-\frac{pc_i\,m(m-1)}{2}\Bigr)\le
+  \exp\Bigl(mL-\frac{m(6L-1)}{2}\Bigr)\le e^{-mL}\le e^{-18L},
+\]
+using $pc_i(m-1)\ge6L-pc_i\ge6L-1$ and $m\ge18$. Similarly, let $m=\lceil10L/p\rceil$.
+For fixed sets $S$ and $S'$ of $m$ vertices of types $(i,+)$ and $(i,-)$, the $m^2$
+pairs between them are non-edges independently with probability $1-p$ each. So
+the probability that some independent set contains $m$ vertices of each sign at
+level $i$ is at most $n^{2m}(1-p)^{m^2}\le e^{2mL-pm^2}\le e^{-8mL}\le e^{-18L}$.
+There are at most $2(k+1)$ types and $k+1$ levels, so all these events fail with
+probability at most $3(k+1)e^{-18L}\le3n^{-17}$. If none of them occurs, every
+independent set has fewer than $6L/(pc_i)$ vertices of each type at level $i$,
+which gives~\eqref{eq:cap-mass}, and fewer than $10L/p$ vertices of one of the two
+signs, which gives~\eqref{eq:cap-min}.
+\end{proof}
+
+\begin{lemma}[Degrees]\label{lem:degrees}
+Let $h\in[0,H]$. With probability at least $1-n(e/4)^d$, every vertex of $G$ has
+degree at most $2d=2n^{1/3}$.
+\end{lemma}
+
+\begin{proof}
+The degree of a vertex is at most the number of hits incident to it, which is a
+sum of $n-1$ independent indicators of mean $p$, with total mean at most $np=d$.
+Apply \cref{lem:chernoff} and a union bound over the vertices.
+\end{proof}
+
+\begin{corollary}[The promise]\label{cor:promise}
+For all sufficiently large $n$, every $k$ in the range~\eqref{eq:k-range} and
+every $h\in[0,H]$, if the conclusions of \cref{lem:caps,lem:degrees} hold then
+$G\in\cG_n$. In particular $\Pr_h[G\notin\cG_n]\le3n^{-17}+n(e/4)^d\le n^{-16}$.
+\end{corollary}
+
+\begin{proof}
+The degree condition is \cref{lem:degrees}, and the lower bound
+in~\eqref{eq:promise} follows from \cref{fact:greedy}(b). For an MIS $I$,
+summing~\eqref{eq:cap-mass} over the levels gives
+$p|I|\le\sum_i12L/c_i=12(kL^3+L^7)\le24L^7$, since $k\le L^4$; that is,
+$|I|\le24n^{2/3}L^7$.
+\end{proof}
+
+%=============================================================================
+\section{How many vertices can the queries touch?}\label{sec:hits}
+%=============================================================================
+
+In this section we fix $h\in[0,H]$ and a decision tree $T$ of depth at most $q$ in
+which no path repeats a query (\cref{fact:norepeat}); its outputs are irrelevant.
+We run $T$ on the graph of a random world, and let $e_1,e_2,\dots,e_Q$ ($Q\le q$)
+be the queries it asks. A query is a \emph{hit} if its hit bit is $1$. A vertex is
+\emph{touched} after $m$ steps if it is an endpoint of a hit among
+$e_1,\dots,e_m$. We write $K$ for the number of hits, and $N_i$ for the number of
+vertices at level $i$ touched at the end. A hit $e_m=\{x,y\}$ is \emph{old--old}
+if both $x$ and $y$ were touched after $m-1$ steps; for levels $i$ and $j$, let
+$O_{ij}$ be the number of old--old hits with one endpoint at level $i$ and the
+other at level $j$.
+
+\begin{definition}[Exposure]\label{def:exposure}
+The \emph{exposure} $\cE_m$ after $m$ steps consists of the queries
+$e_1,\dots,e_m$, their hit bits, the retention bits of those of them that are
+hits, and the types of the vertices touched after $m$ steps.
+\end{definition}
+
+The answers of $T$ to its first $m$ queries are determined by $\cE_m$ (the answer
+to $e_j$ is $\mathsf H_{e_j}\mathsf R_{e_j}$, which is $0$ for a non-hit), and hence so
+is the next query $e_{m+1}$. Moreover, if a world agrees with a given exposure on
+the coordinates that the exposure lists, then running $T$ on it produces that same
+exposure. Thus the event that the exposure takes a given value is the event that
+finitely many coordinates of the world take given values. Since the world is
+drawn from a product distribution (types independent, hit bits independent,
+retention bits conditionally independent given the types of their endpoints), we
+obtain the following principle of deferred decisions.
+
+\begin{lemma}[Deferred decisions]\label{lem:deferred}
+Conditional on $\cE_m$: the types of the untouched vertices are independent with
+distribution $\mu$; the hit bits of the pairs other than $e_1,\dots,e_m$ are
+independent Bernoulli($p$) variables, independent of the types; and,
+conditional moreover on all types, the retention bits of the pairs other than
+the hits among $e_1,\dots,e_m$ are independent of each other and of the hit bits,
+the retention bit of a pair with endpoint types $\tau,\nu$ being $1$ with
+probability $W_{\tau\nu}$.
+\end{lemma}
+
+The same principle applies to any larger collection of exposed coordinates
+that has the same structure, in particular to the histories used in
+\cref{sec:scan}.
+
+\begin{lemma}[Hits and touched vertices]\label{lem:hits}
+For every $h\in[0,H]$ and every decision tree $T$ of depth at most $q$ without
+repeated queries:
+\begin{enumerate}[label=(\alph*)]
+\item $\E\,2^K\le e^{pq}$ and $\E\,2^{N_i}\le e^{3pqz_i}$ for every level $i$. Hence
+$\Pr[K>2pq]\le e^{-(2\ln2-1)pq}$ and $\Pr[N_i>10pqz_i]\le e^{-(10\ln2-3)pqz_i}$.
+\item $\E N_i\le2pqz_i$. If $pqz_i\ge1$ and $pqz_j\ge1$, then
+$\E[N_iN_j]\le8(pqz_i)(pqz_j)$.
+\item $\E\,O_{ij}\le p\,\E[N_iN_j]$ for all levels $i,j$.
+\end{enumerate}
+\end{lemma}
+
+Intuitively, adaptivity does not help $T$ to find hits, or to touch many vertices
+of a particular level. Whatever $T$ does, each new query is a hit with
+probability $p$, independently of the past, and each newly touched vertex has a
+fresh type with distribution $\mu$ (\cref{lem:deferred}). Thus $K$ is
+stochastically dominated by a binomial random variable with parameters $q$ and
+$p$, and the types of the at most $2K$ touched vertices behave like independent
+samples from $\mu$, a fraction of about $z_i$ of which lie at level $i$. An
+old--old hit, finally, requires a query between two vertices that are already
+touched, and such a query is a hit with probability $p$. The proof makes these
+heuristics precise by computing moments one query at a time.
+
+\begin{proof}
+Let $K_m$ and $N_{i,m}$ be the values after $m$ steps ($K_m=K_Q$ and $N_{i,m}=N_{i,Q}$
+for $m\ge Q$). By \cref{lem:deferred}, conditional on $\cE_m$ the next query
+$e_{m+1}$ (if any) is fixed and has not been asked before, its hit bit is $1$ with
+probability $p$, and its untouched endpoints have independent types with
+distribution $\mu$, independent of the hit bit. Let $D_{m+1}\in\{0,1,2\}$ be the
+number of untouched endpoints of $e_{m+1}$ at level $i$; then
+$N_{i,m+1}=N_{i,m}+\mathsf H_{e_{m+1}}D_{m+1}$.
+
+(a) We have $\E[2^{K_{m+1}}\mid\cE_m]\le2^{K_m}(1+p)\le2^{K_m}e^{p}$. Since each of at
+most two endpoints is at level $i$ with probability $z_i$,
+$\E[2^{\mathsf H D}\mid\cE_m]\le1-p+p(1+z_i)^2\le1+3pz_i\le e^{3pz_i}$. Iterating over
+the at most $q$ steps gives the bounds on $\E2^K$ and $\E2^{N_i}$, and Markov's
+inequality gives $\Pr[K\ge2pq]\le e^{pq}4^{-pq}$ and
+$\Pr[N_i\ge10pqz_i]\le e^{3pqz_i}2^{-10pqz_i}$.
+
+(b) Since $\E[\mathsf HD\mid\cE_m]\le2pz_i$, we get $\E N_i\le2pqz_i$. For the
+second moment, $\mathsf HD\le2$ gives
+$N_{i,m+1}^2\le N_{i,m}^2+2N_{i,m}\mathsf HD+2\mathsf HD$, and hence
+$\E N_{i,m+1}^2\le\E N_{i,m}^2+4pz_i\,\E N_{i,m}+4pz_i\le\E N_{i,m}^2+8p^2z_i^2m+4pz_i$.
+Summing over $m<q$ yields $\E N_i^2\le(2pqz_i)^2+4pqz_i\le8(pqz_i)^2$ when
+$pqz_i\ge1$. The Cauchy--Schwarz inequality now gives the bound on $\E[N_iN_j]$.
+
+(c) Whether $e_{m+1}$ joins two touched vertices at levels $i$ and $j$ is determined
+by $\cE_m$, and given $\cE_m$ its hit bit is $1$ with probability $p$. Hence
+$\E\,O_{ij}=p\,\E[J]$, where $J$ is the number of queries that, when asked, join
+two touched vertices at levels $i$ and $j$. These queries are distinct pairs, each
+consisting of a touched vertex at level $i$ and a touched vertex at level $j$ at
+the end, so $J\le N_iN_j$.
+\end{proof}
+
+We stress that in~(c) we condition on the exposure \emph{before} the hit bit of
+the query is drawn; conditioning on the final touched sets instead would bias the
+hit bits.
+
+\begin{corollary}\label{cor:hits}
+For all sufficiently large $n$, uniformly over $k$ in the
+range~\eqref{eq:k-range}, $h\in[0,H]$, and trees $T$ as in \cref{lem:hits}:
+\begin{enumerate}[label=(\alph*)]
+\item $K\le2pq$ and $N_i\le10pqz_i$ for all levels $i$, except with probability at
+most $n^{-16}$;
+\item $\E N_i\le2pqz_i$ and $\E\,O_{ij}\le8p\,(pqz_i)(pqz_j)$ for all levels $i,j$.
+\end{enumerate}
+\end{corollary}
+
+\begin{proof}
+By~\eqref{eq:r}, $pq\ge pqz_i\ge\frac12e^{L/8}$ for all $i$; so the failure
+probabilities in \cref{lem:hits}(a) sum to at most $(k+2)\exp(-\frac{0.38}{2}e^{L/8})
+\le n^{-16}$, and~(b) follows from \cref{lem:hits}(b),(c).
+\end{proof}
+
+%=============================================================================
+\section{The greedy scan in the chosen order}\label{sec:scan}
+%=============================================================================
+
+In this section we prove \cref{prop:separation}. Throughout, we fix
+$h\in[0,H]$ and a decision tree $T$ of depth at most $q$, without repeated
+queries, whose leaves are labeled with orders; $\pi=T(G)$ is the order that $T$
+outputs on the graph $G$ of the world. We analyze the greedy scan of $\pi$.
+
+\paragraph{Histories and acceptance probabilities.}
+After $t$ steps of the scan ($0\le t\le n$), the vertices $\pi(1),\dots,\pi(t)$
+have been scanned; let $A_t$ be the set of those accepted. For a type $\tau$ let
+$X_\tau(t)$ be the number of vertices of type $\tau$ in $A_t$; for a level $i$ we
+write $X_{i,\pm}(t)$ and $S_i(t)=X_{i,+}(t)+X_{i,-}(t)$, and recall that
+$X_{0,-}=0$. We measure counts in units of $1/p$ and define the \emph{mass} and
+the \emph{lead} of level $i$,
+\[
+  M_i(t)=p\,S_i(t),\qquad B_i(t)=p\,\bigl(X_{i,+}(t)-X_{i,-}(t)\bigr).
+\]
+Note that $p\,\MG(\pi)=\sum_iM_i(n)$ and that $A_n$ is an independent set.
+
+\begin{definition}[History]\label{def:history}
+For $0\le t\le n$, the \emph{history} $\cF_t$ is generated by the final exposure
+$\cE_Q$ of $T$ (\cref{def:exposure}), the types of $\pi(1),\dots,\pi(t)$, and the hit
+and retention bits of all pairs inside $\{\pi(1),\dots,\pi(t)\}$.
+\end{definition}
+
+The exposure $\cE_Q$ determines the transcript of $T$, and hence the order
+$\pi$; therefore $A_t$ and all counts at time $t$ are determined by $\cF_t$, and
+$\cF_0\subseteq\cF_1\subseteq\dots\subseteq\cF_n$. The extra information in $\cF_t$
+(beyond the transcript) is revealed only for the analysis; it is not available to
+the algorithm. A vertex is \emph{touched} if it is touched by $T$
+(\cref{sec:hits}).
+
+\begin{lemma}[Acceptance probabilities]\label{lem:accept}
+Let $0\le t<n$, let $x=\pi(t+1)$, and for a type $\tau$ let
+\[
+  P_\tau(t)=\Pr\bigl[x\text{ is accepted and has type }\tau\bigm|\cF_t\bigr].
+\]
+\begin{enumerate}[label=(\alph*)]
+\item If $x$ is touched, then $\sum_uP_{(i,u)}(t)\le\ind[\lev(x)=i]$ for every level
+$i$, where $\lev(x)$ is the level of $x$.
+\item If $x$ is untouched, then
+$P_\tau(t)=\mu_\tau\prod_{y}\bigl(1-pW_{\tau,\tau(y)}\bigr)$, where the product is
+over the vertices $y\in A_t$ such that $\{x,y\}$ was not queried by $T$.
+\end{enumerate}
+\end{lemma}
+
+\begin{proof}
+If $x$ is touched, its type is part of $\cE_Q$, which gives~(a). Suppose that $x$
+is untouched. As in \cref{lem:deferred}, conditioning on $\cF_t$ fixes finitely
+many coordinates of the product distribution of the world and leaves the others
+with their original distribution. The type of $x$ is not among the fixed
+coordinates, so it is distributed according to $\mu$. For $y\in A_t$, the pair
+$\{x,y\}$ is not inside the scanned prefix; its bits are fixed only if $T$ queried
+it, in which case it was not a hit (as $x$ is untouched) and hence is a
+non-edge. Otherwise its hit and retention bits are fresh, so that, given the type
+$\tau$ of $x$, it is an edge with probability $pW_{\tau,\tau(y)}$, independently for
+different $y$. The vertex $x$ is accepted if and only if it has no edge to
+$A_t$.
+\end{proof}
+
+If $x$ and all its pairs to $A_t$ were fresh, the probability in~(b) would be the
+\emph{ideal acceptance rate}
+\begin{equation}\label{eq:ideal}
+  F_\tau(t)=\mu_\tau\prod_{y\in A_t}\bigl(1-pW_{\tau,\tau(y)}\bigr)
+  =\mu_\tau\prod_\nu\bigl(1-pW_{\tau\nu}\bigr)^{X_\nu(t)}.
+\end{equation}
+Crucially, $F_\tau(t)$ is computed from the \emph{actual} counts of the scan; we
+never compare the scan with a second, idealized trajectory.
+
+\begin{lemma}[Total discrepancy]\label{lem:discrepancy}
+For every level $i$,
+\[
+  \sum_{t<n}\sum_{u}\bigl|P_{(i,u)}(t)-F_{(i,u)}(t)\bigr|\le N_i+2Kz_i+pq\,z_i.
+\]
+In particular, if $K\le2pq$ and $N_i\le10pqz_i$, the sum is at most $15pq\,z_i$.
+\end{lemma}
+
+\begin{proof}
+At a touched arrival $x$ we have $\sum_uP_{(i,u)}\le\ind[\lev(x)=i]$ and
+$\sum_uF_{(i,u)}\le\sum_u\mu_{(i,u)}=z_i$, so the inner sum is at most
+$\ind[\lev(x)=i]+z_i$. There are at most $2K$ touched arrivals, of which $N_i$ are at
+level $i$; this contributes at most $N_i+2Kz_i$. At an untouched arrival, let $o_t$
+be the number of $y\in A_t$ such that $\{x,y\}$ was queried. Removing $o_t$ factors,
+each in $[1-p,1]$, from a product of numbers in $[0,1]$ changes the product by at
+most $po_t$, so $0\le P_\tau(t)-F_\tau(t)\le\mu_\tau\,po_t$, and the inner sum is at
+most $z_ipo_t$. Each queried pair is counted in $o_t$ for at most one $t$, namely the
+arrival of its later endpoint, so $\sum_to_t\le q$.
+\end{proof}
+
+\paragraph{The drift lemma.}
+We follow several quantities of the scan, each of which changes only when a
+vertex of a given level is accepted.
+
+\begin{definition}[Level observables]\label{def:observable}
+Let $i$ be a level. A \emph{level-$i$ observable} is a process $Q(t)$, $0\le
+t\le n$, with $Q(0)=0$, that changes only when a vertex of level $i$ is accepted:
+\[
+  Q(t+1)-Q(t)=\sum_{u}\ind\bigl[\pi(t+1)\text{ is accepted and has type }(i,u)\bigr]\,
+  \delta_u(t),
+\]
+where the increments $\delta_\pm(t)$ are determined by $\cF_t$ and satisfy
+$|\delta_\pm(t)|\le p$. Its \emph{ideal drift} is
+$f_Q(t)=\sum_uF_{(i,u)}(t)\,\delta_u(t)$.
+\end{definition}
+
+The mass $M_i$ ($\delta_\pm=p$) and the lead $B_i$ ($\delta_\pm=\pm p$) are level-$i$
+observables. Define the error scale
+\begin{equation}\label{eq:error}
+  e_i=15\,p^2q\,z_i+L/\sqrt d=15\,r\,z_i+L z_k,
+\end{equation}
+where we used~\ref{P1}. For $i\ge1$ we have $e_i\le16Lz_i$, and $e_0\le1/4$ for
+large $n$.
+
+\begin{lemma}[Drift lemma]\label{lem:drift}
+Let $\mathcal Q$ be a family of at most $3(k+1)$ observables, where $Q\in\mathcal Q$ is a
+level-$i_Q$ observable. For all sufficiently large $n$, except with probability at
+most $2n^{-16}$, for all $Q\in\mathcal Q$ and all $m\le n$,
+\[
+  \Bigl|Q(m)-\sum_{t<m}f_Q(t)\Bigr|\le e_{i_Q}.
+\]
+\end{lemma}
+
+\begin{proof}
+Fix $Q$ of level $i$. Its actual drift is
+$g_Q(t)=\E[Q(t+1)-Q(t)\mid\cF_t]=\sum_uP_{(i,u)}(t)\delta_u(t)$. The differences
+$V_{t+1}=Q(t+1)-Q(t)-g_Q(t)$ form a martingale difference sequence with respect to
+$(\cF_t)$, with $|V_{t+1}|\le2p$. By \cref{lem:azuma} with $N=n$, $b=2p$ and
+$w=L/\sqrt d$,
+\[
+  \Pr\Bigl[\max_{m\le n}\Bigl|\sum_{t<m}V_{t+1}\Bigr|\ge\frac{L}{\sqrt d}\Bigr]
+  \le2n\exp\Bigl(-\frac{L^2}{8\,np^2d}\Bigr)=2ne^{-L^2/8},
+\]
+since $np^2d=1$. Moreover
+$|\sum_{t<m}(g_Q(t)-f_Q(t))|\le p\sum_t\sum_u|P_{(i,u)}(t)-F_{(i,u)}(t)|\le15p^2qz_i$
+whenever $K\le2pq$ and $N_i\le10pqz_i$, by \cref{lem:discrepancy}. The failure
+probability is at most $n^{-16}$ (\cref{cor:hits}) plus $3(k+1)\cdot2ne^{-L^2/8}\le
+n^{-16}$.
+\end{proof}
+
+The martingale bound is applied unconditionally; the hit and touched counts enter
+only through the deterministic estimate of \cref{lem:discrepancy}. Two further
+simple consequences will be used. First, since $\sum_uF_{(i,u)}(t)\le z_i$, the
+ideal drift of $M_i$ is at most $pz_i$, so on the event of \cref{lem:drift}
+\begin{equation}\label{eq:mass-exposure}
+  M_i(m)\le p\,m\,z_i+e_i\qquad(m\le n).
+\end{equation}
+Second, every term in the bound of \cref{lem:discrepancy} carries the factor
+$z_i$: the terms $2Kz_i$ and $pq\,z_i$ explicitly, and $N_i$ because
+$N_i\le10pq\,z_i$. The algorithm may rearrange all the vertices it has touched,
+but only a fraction of about $z_i$ of them belong to level $i$; and its queried
+non-hits affect level $i$ only through the probability $z_i$ that an untouched
+arrival has level $i$.
+
+\paragraph{Factorization and an exact cancellation.}
+Fix a positive level $1\le i\le k$. Define
+\begin{gather*}
+  \lambda_i=\frac{1-p}{1-pc_i},\qquad C_i(t)=(1-pc_i)^{S_i(t)},\qquad
+  R_{i,+}(t)=\lambda_i^{X_{i,-}(t)},\qquad R_{i,-}(t)=\lambda_i^{X_{i,+}(t)},\\
+  Z_i(t)=R_{i,+}(t)-R_{i,-}(t),\qquad
+  D_{i,u}(t)=\prod_{j\in\{i-1,i+1\}\cap[0,k]}\ \prod_{v=\pm}
+    \bigl(1-pa(1-\gamma_{\max(i,j)}uv)\bigr)^{X_{j,v}(t)} .
+\end{gather*}
+The factor $D_{i,u}$ is the probability that a fresh vertex of type $(i,u)$ avoids
+the accepted vertices of the two neighboring levels (its \emph{external
+availability}). The factor $C_iR_{i,u}$ is the probability that it avoids the
+accepted vertices of its own level: $C_i$ is the part common to both signs, and
+$R_{i,u}$ is the extra cost of opposite-sign blockers. We call $Z_i$ the
+\emph{availability gap}.
+
+\begin{lemma}[Factorization and exact cancellation]\label{lem:cancel}
+For $1\le i\le k$ and $0\le t\le n$:
+\begin{enumerate}[label=(\alph*)]
+\item $F_{(i,u)}(t)=\frac{z_i}{2}\,C_i(t)\,R_{i,u}(t)\,D_{i,u}(t)$ for $u=\pm$.
+\item $p/2\le1-\lambda_i\le p$, and $Z_i(t)>0$ if and only if $X_{i,+}(t)>X_{i,-}(t)$.
+\item $Z_i$ is a level-$i$ observable, with increments
+$\delta_+=(1-\lambda_i)R_{i,-}$ and $\delta_-=-(1-\lambda_i)R_{i,+}$, and its ideal
+drift is
+\begin{equation}\label{eq:gap-drift}
+  f_{Z_i}(t)=\frac{z_i}{2}\,(1-\lambda_i)\,(1-p)^{S_i(t)}\,
+  \bigl(D_{i,+}(t)-D_{i,-}(t)\bigr).
+\end{equation}
+\end{enumerate}
+\end{lemma}
+
+\begin{proof}
+(a) By~\eqref{eq:kernel}, the accepted vertices of level $i$ contribute
+$(1-pc_i)^{X_{i,u}}(1-p)^{X_{i,-u}}=(1-pc_i)^{S_i}\lambda_i^{X_{i,-u}}=C_iR_{i,u}$ to
+the product in~\eqref{eq:ideal}, the neighboring levels contribute $D_{i,u}$, and
+all other levels contribute $1$.
+(b) We have $1-\lambda_i=p(1-c_i)/(1-pc_i)$ and $c_i\le1/2$; and $\lambda_i<1$.
+(c) Accepting a vertex of sign $+$ increases $X_{i,+}$ by one and so multiplies
+$R_{i,-}$ by $\lambda_i$; this increases $Z_i$ by $(1-\lambda_i)R_{i,-}\in[0,p]$.
+Symmetrically for sign $-$. Hence, by~(a),
+\[
+  f_{Z_i}=F_{(i,+)}(1-\lambda_i)R_{i,-}-F_{(i,-)}(1-\lambda_i)R_{i,+}
+  =\frac{z_i}{2}(1-\lambda_i)\,C_iR_{i,+}R_{i,-}\,(D_{i,+}-D_{i,-}),
+\]
+and $C_iR_{i,+}R_{i,-}=(1-pc_i)^{S_i}\lambda_i^{S_i}=(1-p)^{S_i}$.
+\end{proof}
+
+\paragraph{How to read \cref{lem:cancel}.} Internal competition favors whichever
+sign is ahead: a plus acceptance blocks a fraction $p$ of the later minus
+candidates but only a fraction $pc_i$ of the later plus candidates. One might
+expect this positive feedback to show up in the drift of the availability gap.
+It does not: in~\eqref{eq:gap-drift} the gain from plus acceptances and the loss
+from minus acceptances carry \emph{exactly} the same internal factor, and only the
+external bias $D_{i,+}-D_{i,-}$ survives. The feedback acts on the lead instead: by
+(a), the ideal drift of $B_i$ is
+$p(F_{(i,+)}-F_{(i,-)})=\frac{pz_i}{2}C_i(R_{i,+}D_{i,+}-R_{i,-}D_{i,-})$, which is
+driven by $Z_i$. Consequently, without external bias $Z_i$ only fluctuates, and
+the lead grows only by the integral of these fluctuations; at the top level this
+integral stays small over the length of the scan (\cref{lem:null}). With
+external bias, $Z_i$ grows steadily, and the lead integrates it. Because we
+follow the actual counts, these statements hold, with high probability, for the
+order chosen by the algorithm.
+
+\paragraph{A reinforced urn.} The cancellation has a classical counterpart.
+Consider a two-color urn in which, at each step, a ball is added whose color $u$
+is chosen with probability proportional to $w(X_u)$, where $X_u$ is the number of
+balls of color $u$ added so far. Then $W(X_+)-W(X_-)$, where
+$W(m)=\sum_{j<m}1/w(j)$, is a martingale (see, e.g.,
+\cite[Lemma~1.1]{Tarres11}). With $w(j)=\lambda_i^{-j}$ we have
+$W(m)=(1-\lambda_i^m)/(1-\lambda_i)$, so that
+$Z_i=(1-\lambda_i)\bigl(W(X_{i,+})-W(X_{i,-})\bigr)$, and by \cref{lem:cancel}(a)
+the ideal acceptance rates are
+$F_{(i,u)}=\frac{z_i}{2}(1-p)^{S_i}D_{i,u}\,w(X_{i,u})$. Thus, if the external
+factors $D_{i,\pm}$ were equal, the ideal dynamics of level $i$ would be such an
+urn, slowed down by a factor common to both signs, and \cref{lem:cancel}(c)
+computes the drift that unequal external factors add to its martingale. Since
+$\sum_j1/w(j)<\infty$, an unbiased urn of this kind that runs forever eventually
+adds balls of only one color, almost surely~\cite{Tarres11}. Under $\cD_0$ the
+top level may also develop a lead; what keeps its mass small is that the lead
+grows at a rate proportional to $Z_k$, which stays within the error $e_k$, and
+the scan is too short for this to add up to much.
+
+\paragraph{The null distribution.}
+Under $\cD_0$ the top level receives no external bias, so by \cref{lem:cancel}
+its availability gap has zero ideal drift.
+
+\begin{lemma}[Null distribution]\label{lem:null}
+Let $h=0$. Suppose the conclusions of \cref{lem:caps} hold, and those of
+\cref{lem:drift} hold for $Z_k$ and $B_k$. Then $p\,\MG(\pi)\le12kL^3+44L\le77kL^3$.
+\end{lemma}
+
+\begin{proof}
+For $i<k$, the cap~\eqref{eq:cap-mass} applied to the independent set $A_n$ gives
+$M_i(n)\le12L/c_i=12L^3$. At the top level there is no level $k+1$ and
+$\gamma_k=h=0$, so $D_{k,+}=D_{k,-}=(1-pa)^{S_{k-1}}=:D_k$. By~\eqref{eq:gap-drift}
+the ideal drift of $Z_k$ vanishes, so $|Z_k(t)|\le e_k$ for all $t$. The ideal
+drift of $B_k$ is $\frac{pz_k}{2}C_kD_k\,Z_k(t)$, of absolute value at most
+$\frac{pz_k}{2}e_k$, so
+\[
+  |B_k(n)|\le e_k+\frac{pnz_k}{2}e_k
+  =\Bigl(z_k+\frac{pnz_k^2}{2}\Bigr)(15r+L)\le\frac32\cdot16L=24L,
+\]
+using~\eqref{eq:error}, $pnz_k^2=dz_k^2=1$, $z_k\le1$ and $r\le1$. Finally,
+by~\eqref{eq:cap-min},
+\[
+  M_k(n)=|B_k(n)|+2\min\bigl(pX_{k,+}(n),pX_{k,-}(n)\bigr)\le24L+20L .
+\]
+Summing over the levels gives $p\,\MG(\pi)\le12kL^3+44L$, which is at most
+$77kL^3$ (the constant of the formal proof) because $k\ge2$ and $L\ge1$.
+\end{proof}
+
+\paragraph{The alternative distribution.}
+Let $h=H$. We show that the lead is passed up the hierarchy. Define the
+\emph{time scales}
+\[
+  U_i=\Bigl\lceil\frac1{pz_i}\Bigr\rceil\ (1\le i\le k),\qquad
+  T_0=\Bigl\lceil\frac1p\Bigr\rceil,\qquad
+  T_i=\Bigl\lceil\frac{a}{pz_{i+1}}\Bigr\rceil\ (1\le i<k),\qquad T_k=n.
+\]
+At time $U_i$ about $1/p$ vertices of level $i$ have been scanned, so acceptances
+at level $i$ begin to interact. The deadline $T_i$ is much later than $U_i$, but
+still before level $i+1$ becomes relevant: up to $T_i$ only about $a/p$ vertices
+of level $i+1$ have been scanned. \Cref{fig:timescales} illustrates these scales.
+The ratios of consecutive time scales are
+\[
+  \frac{T_0}{U_1}\approx s,\qquad\frac{T_{i-1}}{U_i}\approx a=L^{-4}\ \ (2\le i\le k),\qquad
+  \frac{T_i}{U_i}\approx\frac as\ \ (1\le i<k),\qquad\frac n{U_k}\approx\sqrt d .
+\]
+The first two say that when the lead of level $i-1$ is established, level $i$ has
+seen only a small fraction of the roughly $1/p$ vertices after which its own
+competition starts. The last two say that this competition then has a long time
+to be decided, before level $i+1$ becomes relevant or the scan ends.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[x=1cm,y=1cm,lab/.style={font=\small}]
+  \draw[->] (0,0) -- (14.6,0) node[right,lab]{$t$};
+  \foreach \x/\l in {0.6/1, 1.6/T_0, 3.8/U_1, 5.4/T_1, 7.6/U_2, 9.2/T_2, 12.3/U_k, 14.0/n}
+    {\draw (\x,0.08) -- (\x,-0.08) node[below,lab]{$\l$};}
+  \node[lab] at (10.75,-0.35) {$\cdots$};
+  % level 0
+  \draw[thick,gray] (0.6,0.5) -- (1.6,0.5);
+  \node[lab,anchor=east] at (0.5,0.5) {level $0$};
+  % level 1
+  \draw[thick,blue!60] (1.6,1.0) -- (3.8,1.0);
+  \draw[very thick,blue!80!black] (3.8,1.0) -- (5.4,1.0);
+  \node[lab,anchor=east] at (0.5,1.0) {level $1$};
+  % level 2
+  \draw[thick,blue!60] (5.4,1.5) -- (7.6,1.5);
+  \draw[very thick,blue!80!black] (7.6,1.5) -- (9.2,1.5);
+  \node[lab,anchor=east] at (0.5,1.5) {level $2$};
+  \node[lab] at (10.75,2.0) {$\cdots$};
+  % level k
+  \draw[thick,blue!60] (10.8,2.5) -- (12.3,2.5);
+  \draw[very thick,blue!80!black] (12.3,2.5) -- (14.0,2.5);
+  \node[lab,anchor=east] at (0.5,2.5) {level $k$};
+  % legend
+  \draw[thick,blue!60] (1.0,3.6) -- (1.8,3.6) node[right,lab,black]{from $T_{i-1}$ to $U_i$: the lead of level $i-1$ builds the gap $Z_i$};
+  \draw[very thick,blue!80!black] (1.0,3.15) -- (1.8,3.15) node[right,lab,black]{from $U_i$ to $T_i$: the gap produces many acceptances of one sign};
+\end{tikzpicture}
+\caption{Schematic time scales of the scan under the alternative (logarithmic
+time axis). Level $0$ acquires a lead by $T_0$. For $i\ge1$, between $T_{i-1}$ and
+$U_i$ the lead of level $i-1$ builds the availability gap $Z_i$ of level $i$;
+between $U_i$ and $T_i$ the gap turns into many acceptances of one sign, which
+then shut the other sign out. Successive levels are separated by factors $1/s$
+in time.}
+\label{fig:timescales}
+\end{figure}
+
+\begin{lemma}[Timing]\label{lem:timing}
+For all sufficiently large $n$ and all $1\le i\le k$:
+\begin{enumerate}[label=(T\arabic*)]
+\item\label{T1} $1\le pT_0\le1+p\le2$ and $1\le pU_iz_i\le1+pz_i\le2$;
+\item\label{T2} $pT_{i-1}z_i\le2a$, and, if $i<k$, $pT_iz_{i+1}\le2a$;
+\item\label{T3} $pT_iz_i\ge4$;
+\item\label{T4} $T_{i-1}\le U_i\le T_i\le n$;
+\item\label{T5} $p(U_i-T_{i-1})z_i\ge1/2$ and $p(T_i-U_i)z_i\ge pT_iz_i/2$;
+\item\label{T6} $pT_iz_i\cdot a\gamma_i\ge L^2$ if $i<k$, and $pnz_k\cdot aH=L^6$.
+\end{enumerate}
+\end{lemma}
+
+\begin{proof}
+For $y>0$ and $x\ge0$ we have $x\le y\lceil x/y\rceil\le x+y$; this gives~\ref{T1}
+(as $p,pz_i\le1$) and, for $i\ge2$, $pT_{i-1}z_i\le a+pz_i\le2a$, since $pz_i\le
+p\le a$. For $i=1$, $pT_0z_1\le2s\le2a$ by~\ref{P2}; this proves~\ref{T2}. For
+$i<k$, $pT_iz_i\ge a/s=L^{-4}/s\ge4$ by~\ref{P2}, and $pT_kz_k=dz_k=\sqrt d\ge4$
+by~\ref{P1}; this is~\ref{T3}. Then~\ref{T4} follows from
+$pT_{i-1}z_i\le2a<1\le pU_iz_i\le2<4\le pT_iz_i$ (and $T_i\le n$ because
+$pT_iz_{i+1}\le2a<1\le pnz_{i+1}$ for $i<k$), and~\ref{T5} follows from the same
+inequalities. For~\ref{T6}, $pT_iz_i\ge a/s$ and $a\gamma_i=a\theta=L^6s$ give
+$pT_iz_i\,a\gamma_i\ge aL^6=L^2$, while $pnz_k\,aH=dz_k\cdot L^6z_k=L^6$
+by~\ref{P1}.
+\end{proof}
+
+We use the targets
+\begin{equation}\label{eq:targets}
+  g_i=\frac{e^{-4}}{128}\,a\gamma_i\quad(1\le i\le k),\qquad
+  M^\star_i=100L\ (1\le i<k),\qquad M^\star_k=L^5 .
+\end{equation}
+Here $g_i$ is the availability gap that we will establish at level $i$, and
+$M^\star_i$ the mass that this gap produces by the deadline $T_i$.
+
+\begin{lemma}[Passing the lead]\label{lem:passage}
+Let $h=H$ and let $n$ be sufficiently large. Suppose the conclusions of
+\cref{lem:caps} hold, and those of \cref{lem:drift} hold for $M_i$ ($0\le i\le k$)
+and $Z_i$ ($1\le i\le k$). Then
+\begin{enumerate}[label=(\alph*)]
+\item $B_i(m)\ge1/4$ for all $0\le i<k$ and all $T_i\le m\le n$;
+\item $M_k(n)\ge L^5$.
+\end{enumerate}
+\end{lemma}
+
+\begin{proof}
+\emph{Level $0$.} All level-$0$ vertices have sign $+$, so $B_0=M_0$, which is
+nondecreasing. Every factor in~\eqref{eq:ideal} for $\tau=(0,+)$ is at least
+$1-p(c_0+2a)$, and at most $t$ vertices are accepted by time $t$, so
+$F_{(0,+)}(t)\ge z_0(1-p(c_0+2a))^t$. For $t\le T_0$ we have $p(c_0+2a)t\le
+2(c_0+2a)\le6/L$ by~\ref{T1}, so $F_{(0,+)}(t)\ge z_0e^{-12/L}\ge1/2$, using
+\cref{fact:calc}(c) and $z_0\ge3/4$. Hence the sum of the ideal drifts of $M_0$ up
+to $T_0$ is at least $pT_0/2\ge1/2$, and $M_0(T_0)\ge1/2-e_0\ge1/4$. This
+proves~(a) for $i=0$.
+
+Now let $1\le i\le k$, and assume that~(a) holds for $i-1$. We prove four claims
+about level $i$; the third claim for $i=k$ is~(b), and the fourth proves~(a) for
+$i<k$.
+
+\emph{Claim 1 (external bias): for all $t<T_i$, (i) $D_{i,\pm}(t)\ge1/2$; (ii)
+$|D_{i,+}(t)-D_{i,-}(t)|\le4a\gamma_i(12L^3+\frac1{16})$; and (iii) if $t\ge T_{i-1}$,
+then $D_{i,+}(t)-D_{i,-}(t)\ge a\gamma_i/8$.} By~\eqref{eq:cap-mass},
+$M_{i-1}(t)\le12L^3$. If $i<k$, then by~\eqref{eq:mass-exposure} and~\ref{T2},
+$M_{i+1}(t)\le M_{i+1}(T_i)\le pT_iz_{i+1}+e_{i+1}\le2a+16Lz_{i+1}\le\frac1{16}$; if
+$i=k$, there is no level $i+1$. Each factor of $D_{i,u}$ is at least $1-2pa\ge
+e^{-4pa}$, so $D_{i,u}\ge\exp(-4a(M_{i-1}+M_{i+1}))\ge e^{-1/2}\ge1/2$, since
+$4a(12L^3+\frac1{16})\le52/L\le\frac12$. Next, pairing the factors of the two signs,
+\[
+  \ln\frac{D_{i,+}}{D_{i,-}}=\sum_{j\in\{i-1,i+1\}}\varphi(\gamma_{\max(i,j)})\,B_j,
+  \qquad
+  \varphi(\gamma)=\frac1p\ln\frac{1-pa(1-\gamma)}{1-pa(1+\gamma)} .
+\]
+By \cref{fact:calc}(d), $2a\gamma\le\varphi(\gamma)\le4a\gamma$. The couplings satisfy
+$\gamma_{i+1}\le\gamma_i$ (as $H\le\theta$), and $|B_j|\le M_j$; hence
+$|\ln(D_{i,+}/D_{i,-})|\le4a\gamma_i(12L^3+\frac1{16})$, which gives~(ii) by
+\cref{fact:calc}(d). If $t\ge T_{i-1}$, then $B_{i-1}(t)\ge1/4$ by the induction
+hypothesis, so $\ln(D_{i,+}/D_{i,-})\ge2a\gamma_i\cdot\frac14-4a\gamma_i\cdot\frac1{16}
+=a\gamma_i/4$, and by \cref{fact:calc}(d) again $D_{i,+}-D_{i,-}\ge a\gamma_i/8$.
+
+\emph{Claim 2 (availability gap): $Z_i(m)\ge g_i$ for all $U_i\le m\le T_i$.} We bound
+the ideal drift~\eqref{eq:gap-drift} from below in three periods.
+\begin{itemize}
+\item For $t<T_{i-1}$: by Claim~1(ii), $1-\lambda_i\le p$ and $(1-p)^{S_i}\le1$,
+\[f_{Z_i}(t)\ge-\tfrac{pz_i}{2}\cdot4a\gamma_i\bigl(12L^3+\tfrac1{16}\bigr).\]
+\item For $T_{i-1}\le t<U_i$: by~\eqref{eq:mass-exposure} and~\ref{T1},
+$M_i(t)\le pU_iz_i+e_i\le1+pz_i+16Lz_i\le2$, so $(1-p)^{S_i(t)}\ge e^{-2M_i(t)}\ge
+e^{-4}$ by \cref{fact:calc}(c). Together with $1-\lambda_i\ge p/2$ and
+Claim~1(iii),
+\[f_{Z_i}(t)\ge\tfrac{z_i}{2}\cdot\tfrac p2\cdot e^{-4}\cdot\tfrac{a\gamma_i}8
+=\tfrac{e^{-4}}{32}\,pz_i\,a\gamma_i .\]
+\item For $U_i\le t<T_i$: $f_{Z_i}(t)\ge0$ by Claim~1(iii), since $T_{i-1}\le U_i$.
+\end{itemize}
+Summing, and using~\ref{T2}, \ref{T5} and the drift lemma, for $U_i\le m\le T_i$,
+\[
+  Z_i(m)\ \ge\ -pT_{i-1}z_i\cdot2a\gamma_i\Bigl(12L^3+\frac1{16}\Bigr)
+  +p(U_i-T_{i-1})z_i\cdot\frac{e^{-4}a\gamma_i}{32}-e_i
+  \ \ge\ a\gamma_i\Bigl(\frac{e^{-4}}{64}-\frac{52}{L}-\frac{16}{L}\Bigr)\ \ge\ g_i .
+\]
+Here we used $2a\cdot2a(12L^3+\frac1{16})\le52a^2L^3=52a/L$; the bound
+$e_i\le16Lz_i\le16a\gamma_i/L$, which holds because $a\gamma_i\ge L^6z_i$ (for $i<k$,
+$a\gamma_i=L^6s\ge L^6z_i$, and $aH=L^6z_k$); and finally $68/L\le e^{-4}/128$ for
+large $L$.
+
+\emph{Claim 3 (amplification): $M_i(T_i)\ge M^\star_i$.} Suppose not. Then $M_i(t)<M^\star_i$
+for all $t\le T_i$, so $pc_iS_i(t)\le c_iM^\star_i\le100/L\le1/4$ (note $c_iM^\star_i=100/L$
+for $i<k$ and $c_kM^\star_k=1/L$), and therefore $C_i(t)\ge e^{-1/2}\ge1/2$ by
+\cref{fact:calc}(c). For $U_i\le t<T_i$ we have $R_{i,+}(t)\ge Z_i(t)\ge g_i$ by
+Claim~2 (as $R_{i,-}\ge0$) and $D_{i,+}(t)\ge1/2$ by Claim~1, so
+\cref{lem:cancel}(a) gives
+$F_{(i,+)}(t)\ge\frac{z_i}2\cdot\frac12\cdot g_i\cdot\frac12=z_ig_i/8$, and the ideal
+drift of $M_i$ is at least $pz_ig_i/8$. By the drift lemma,~\ref{T5} and~\ref{T6},
+\[
+  M_i(T_i)\ \ge\ p(T_i-U_i)z_i\cdot\frac{g_i}{8}-e_i
+  \ \ge\ \frac{e^{-4}}{2048}\,pT_iz_i\,a\gamma_i-16L
+  \ \ge\
+  \begin{cases}
+    \frac{e^{-4}}{2048}L^2-16L\ \ge\ 100L & (i<k),\\[2pt]
+    \frac{e^{-4}}{2048}L^6-16L\ \ge\ L^5 & (i=k),
+  \end{cases}
+\]
+for large $L$, contradicting the assumption.
+
+\emph{Claim 4 (persistence, $i<k$): $B_i(m)\ge1/4$ for $T_i\le m\le n$.} By Claims~2
+and~3, $Z_i(T_i)>0$ and $M_i(T_i)\ge100L$, so $X_{i,+}(T_i)>X_{i,-}(T_i)$ by
+\cref{lem:cancel}(b), and $pX_{i,+}(T_i)\ge50L$. For $m\ge T_i$ the count
+$X_{i,+}(m)$ can only be larger, so $pX_{i,+}(m)>10L$, and the cap~\eqref{eq:cap-min}
+applied to $A_m$ forces $pX_{i,-}(m)\le10L$. Hence $B_i(m)\ge40L\ge1/4$.
+\end{proof}
+
+\begin{proof}[Proof of \cref{prop:separation}]
+Apply \cref{lem:drift} to the family consisting of $M_i,B_i$ ($0\le i\le k$) and
+$Z_i$ ($1\le i\le k$), which has at most $3(k+1)$ members. Together with
+\cref{lem:caps} and \cref{cor:promise}, all the required events hold except with
+probability at most $2n^{-16}+3n^{-17}+n^{-16}\le4n^{-16}$, and on these events
+$G\in\cG_n$. Under $\cD_0$, \cref{lem:null} gives $p\,\MG(\pi)\le77kL^3$. Under
+$\cD_H$, \cref{lem:passage}(b) gives $p\,\MG(\pi)\ge M_k(n)\ge L^5$.
+\end{proof}
+
+%=============================================================================
+\section{An enhanced oracle with a forest of hidden signs}\label{sec:oracle}
+%=============================================================================
+
+We now turn to \cref{prop:indist}. Throughout this section and the next we fix a
+test $T$ of depth at most $q$ without repeated queries (\cref{fact:norepeat}). We
+run $T$ inside an \emph{enhanced experiment}: $T$ receives exactly the answers it
+would receive on the graph, while an observer records additional information.
+Since the record determines the output of $T$, it suffices to show that the
+distribution of the record barely depends on $h$. A pair $\{x,y\}$ is
+\emph{interacting} if the levels of $x$ and $y$ are both positive and are equal or
+consecutive.
+
+\paragraph{Conditioning on the levels.}
+The levels of the vertices are part of the world, and their joint distribution
+does not depend on $h$. For an assignment $\mathcal L$ of levels to the vertices, we
+write $\Pr\nolimits_h^{(\mathcal L)}$ for probabilities conditional on the levels being $\mathcal L$.
+Under $\Pr\nolimits_h^{(\mathcal L)}$, the signs of the positive-level vertices are independent
+uniform signs, and level-$0$ vertices have sign $+$. By
+\cref{lem:fisher-test}(c), it suffices to bound the \emph{average} Fisher
+information
+\begin{equation}\label{eq:avg-info}
+  \overline{\cI}(h)=\sum_{\mathcal L}\Pr[\text{levels}=\mathcal L]\;\cI^{(\mathcal L)}(h),
+\end{equation}
+where $\cI^{(\mathcal L)}(h)$ is the Fisher information of the record of the enhanced
+experiment under $\Pr\nolimits_h^{(\mathcal L)}$. In effect, the observer knows all the levels from
+the start. The test $T$ does not: its queries depend only on its answers.
+
+\paragraph{The enhanced world.}
+Given the levels and the signs $\xi_x$ of all vertices, the enhanced world has,
+for every pair $e=\{x,y\}$, independently:
+\begin{itemize}
+\item a hit bit $\mathsf H_e$, equal to $1$ with probability $p$;
+\item if $e$ is interacting, a \emph{product bit} $\mathsf Y_e\in\{\pm1\}$: if $x$ and $y$
+have the same level, $\mathsf Y_e=\xi_x\xi_y$ (an \emph{exact product}); if their levels
+are $j-1$ and $j$, then $\mathsf Y_e=\xi_x\xi_y$ with probability $(1+\gamma_j)/2$ and
+$\mathsf Y_e=-\xi_x\xi_y$ otherwise (a \emph{noisy product}), so that
+$\Pr[\mathsf Y_e=-1]=\frac12(1-\gamma_j\,\xi_x\xi_y)$;
+\item a retention bit $\mathsf R_e$: if $e$ is interacting with both endpoints at
+level $i$, then $\mathsf R_e=1$ with probability $c_i$ if $\mathsf Y_e=+1$ and with
+probability $1$ if $\mathsf Y_e=-1$; if $e$ is interacting with endpoints at
+consecutive levels, then $\mathsf R_e=1$ with probability $2a$ if $\mathsf Y_e=-1$ and
+with probability $0$ if $\mathsf Y_e=+1$; if $e$ is not interacting, then $\mathsf R_e=1$
+with probability $W_{\tau(x)\tau(y)}$.
+\end{itemize}
+
+\begin{lemma}[Adjacency marginal]\label{lem:marginal}
+For every $h$ and $\mathcal L$, the joint distribution of the types and of the bits
+$(\mathsf H_e,\mathsf R_e)_e$ in the enhanced world is the same as in the world of
+\cref{def:Dh}, conditioned on the levels being $\mathcal L$. In particular, the graph
+$\{e:\mathsf H_e\mathsf R_e=1\}$ has the distribution of $\cD_h$ conditioned on the levels.
+\end{lemma}
+
+\begin{proof}
+It suffices to check that, given the signs, each retention bit is $1$ with
+probability $W_{\tau(x)\tau(y)}$. For an interacting pair at a single level $i$
+this probability is $c_i$ if $\xi_x=\xi_y$ and $1$ otherwise. For an interacting
+pair at levels $j-1,j$ it is $2a\cdot\frac12(1-\gamma_j\xi_x\xi_y)=a(1-\gamma_j\xi_x\xi_y)$.
+Both agree with~\eqref{eq:kernel}, and so does the non-interacting case by
+definition.
+\end{proof}
+
+\paragraph{The protocol.}
+The observer maintains the following data.
+\begin{itemize}
+\item The set of \emph{touched} vertices, each with its \emph{touch time}; touches
+are numbered consecutively.
+\item A partition of the touched positive-level vertices into \emph{nodes}. Each
+node $v$ has a \emph{representative}, its first touched member, whose sign we
+denote by $\xi_v$; each member $x$ of $v$ has a known \emph{relative sign}
+$\eps_x\in\{\pm1\}$ such that $\xi_x=\eps_x\xi_v$. The touch time of a node is the
+touch time of its representative.
+\item A set of \emph{links}. A link joins a \emph{child} node $c$ to its
+\emph{parent} node $\parent(c)$ and has a \emph{coefficient} $\beta_c$.
+\item The set of \emph{known} nodes, whose signs have been disclosed; all other
+nodes are \emph{hidden}. Level-$0$ vertices, whose signs are $+$, are not part of
+any node and are considered known.
+\item A \emph{load} $m_v\ge0$ for every node, initially $0$.
+\end{itemize}
+
+\paragraph{Disclosures.} Let $\rho=L\theta$. To \emph{disclose} a hidden node $x$,
+the observer considers its \emph{hidden path} $x=v_0,v_1,\dots,v_m$, where
+$v_{j+1}=\parent(v_j)$ and the path stops at the first node $v_m$ that is a root or
+whose parent is known. It adds $\rho^{2j}$ to the load $m_{v_j}$ for
+$1\le j\le m$, and then reveals $\xi_x$; the node $x$ becomes known. (Disclosing a
+known node does nothing.) After every disclosure, the observer applies the
+\emph{extra-disclosure rule}: as long as some hidden node has load at least $1$,
+it discloses, in the same way, the hidden node of load at least $1$ with the
+earliest touch time. Disclosures caused by this rule are \emph{extra}; all
+others are \emph{ordinary}. The rule terminates, since every disclosure makes a
+node known.
+
+The loads keep track of how much evidence has accumulated below a node; the
+weight $\rho^{2j}$ is the squared correlation over $j$ links of strength $\theta$
+(\cref{sec:signs}), inflated by $L^{2j}$ to leave room in the estimates of
+\cref{sec:info}. Disclosing a heavily loaded node cuts it, and everything below
+it, off from the rest of its tree (\cref{fig:loads}).
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[x=1cm,y=1cm,lab/.style={font=\small}]
+  % side branches (other parts of the tree)
+  \foreach \y in {1.3,2.6} {
+    \draw[gray] (0,\y) -- (1.1,\y-0.55); \fill[gray] (1.1,\y-0.55) circle (1.6pt);
+    \draw[gray] (1.1,\y-0.55) -- (1.9,\y-0.95); \fill[gray] (1.9,\y-0.95) circle (1.6pt);
+  }
+  \draw[gray] (0,3.9) -- (1.1,3.35); \fill[gray] (1.1,3.35) circle (1.6pt);
+  \draw[gray] (0,3.9) -- (0,4.7); \fill[gray] (0,4.7) circle (1.6pt);
+  \draw[gray] (0,0) -- (1.1,-0.55); \fill[gray] (1.1,-0.55) circle (1.6pt);
+  % hidden path
+  \draw[blue!50!black,very thick] (0,0) -- (0,2.6);
+  \draw[gray] (0,2.6) -- (0,3.9);
+  \foreach \y/\i in {0/0,1.3/1,2.6/2} {
+    \draw[blue!50!black,thick,fill=white] (0,\y) circle (4pt);
+    \node[lab,anchor=west] at (0.2,\y+0.18) {$v_{\i}$};
+  }
+  \fill[blue!50!black] (0,3.9) circle (4pt);
+  \node[lab,anchor=west] at (0.2,4.05) {known};
+  \node[lab,anchor=east,green!40!black] at (-0.35,0) {disclose $x=v_0$};
+  \node[lab,anchor=east,green!40!black] at (-0.35,1.3) {load $+\rho^2$};
+  \node[lab,anchor=east,green!40!black] at (-0.35,2.6) {load $+\rho^4$};
+  \node[lab,anchor=east] at (-0.35,3.9) {the path stops below};
+\end{tikzpicture}
+\caption{A disclosure and its hidden path, drawn with parents above children
+(the vertical position is unrelated to the levels).
+Open circles are hidden nodes, the filled circle is a known node, and gray
+branches are other parts of the tree. Disclosing $x$ adds $\rho^{2j}$ to the load of
+the $j$-th node above $x$ on the hidden path; the path stops below the first
+known node, which separates $x$ from the rest of the tree.}
+\label{fig:loads}
+\end{figure}
+
+\paragraph{Handling a query.} The observer runs $T$. When $T$ asks a query
+$e=\{x,y\}$, where we name the endpoints so that $x<y$, the observer performs the
+following steps.
+\begin{enumerate}[label=\arabic*.]
+\item \emph{Hit.} Reveal $\mathsf H_e$. If $\mathsf H_e=0$, give $T$ the answer $0$; the
+query is finished.
+\item \emph{Old--old disclosures.} If $x$ and $y$ were both touched before this
+query and $e$ is interacting, disclose the node of $x$ and then the node of $y$.
+\item \emph{Touching.} If an endpoint is untouched, let the \emph{child} $c$ be $y$
+if $y$ is untouched and $x$ otherwise, and let $o$ be the other endpoint. Touch
+$o$ if it is untouched, and then touch $c$. A newly touched positive-level vertex
+forms a new node by itself, except in case~4(i) below.
+\item \emph{Product.} If $e$ is interacting, reveal $\mathsf Y_e$. If step~3 created a
+child $c$, then:
+\begin{enumerate}[label=(\roman*)]
+\item if $x$ and $y$ have the same level, $c$ joins the node of $o$, with relative
+sign $\eps_c=\mathsf Y_e\eps_o$;
+\item if their levels are consecutive, say $j-1$ and $j$, the node of $c$ becomes a
+child of the node of $o$, with coefficient $\beta_c=\mathsf Y_e\eps_o\gamma_j$.
+\end{enumerate}
+\item \emph{Level-one disclosures.} For each endpoint of $e$ that was untouched
+before this query and has level $1$ (first $x$, then $y$), disclose its node.
+\item \emph{Retention.} Reveal $\mathsf R_e$ and give $T$ the answer $\mathsf R_e$.
+\end{enumerate}
+The \emph{record} of the experiment is the sequence of all revealed values.
+Which value is revealed next is determined by the levels and the record so far;
+it does not depend on $h$.
+
+\paragraph{Why the protocol looks like this.} The steps are designed so that the
+posterior distribution of the hidden signs keeps the forest form described in
+\cref{sec:overview}; this is proved in \cref{lem:posterior} below.
+\begin{itemize}
+\item A product bit between two vertices that are both already touched would
+tie together two nodes that are already in the forest, and could close a cycle.
+Step~2 therefore discloses both nodes first, so that the product bit then
+involves only known signs.
+\item If an endpoint is untouched, its sign is uniform and independent of
+everything observed so far, so the product bit is a fair coin whatever the
+other signs are; it carries no information when it is revealed. It does leave a
+trace, namely a new link, and this link can make a later disclosure
+informative. For instance, if two hidden signs are joined by a link of strength
+$h$, disclosing one of them reveals nothing about $h$, but disclosing the second
+one then tests their correlation.
+\item Level~$1$ needs special treatment. All level-$0$ vertices have sign $+$, so
+a hit between a level-$0$ vertex and a level-$1$ vertex of sign $\xi$ is retained
+with probability $a(1-\theta\xi)$: its retention bit is a noisy observation of a
+\emph{single} sign. Step~5 discloses every level-$1$ vertex in the query in
+which it is touched, before the retention bit is revealed, so that these
+observations never involve hidden signs. The disclosure comes after the product
+bit: made earlier, it could turn the product bit into an observation of the
+sign of the other endpoint alone.
+\end{itemize}
+As a result, the only revealed values whose conditional distributions depend on
+$h$ are the disclosures and the product bits of old--old hits between the top
+two levels (\cref{lem:informative}), and all disclosures can be analyzed in the
+same way. The price of step~5 is small: level~$1$ is the level farthest from the
+top, where the bias $h$ acts, so these disclosures are cheap in the accounting
+of \cref{sec:info}.
+
+\begin{lemma}[Replay]\label{lem:replay}
+In the enhanced experiment, $T$ receives the answer $\mathsf H_e\mathsf R_e$ to every
+query $e$. Hence the queries of $T$ and its output are exactly those of $T$ run
+on the graph $G=\{e:\mathsf H_e\mathsf R_e=1\}$, and
+\[
+  \Pr_{G\sim\cD_h}[T(G)=1]=\sum_{\mathcal L}\Pr[\text{levels}=\mathcal L]\;
+  \Pr\nolimits_h^{(\mathcal L)}[T\text{ outputs }1\text{ in the enhanced experiment}].
+\]
+\end{lemma}
+
+\begin{proof}
+If $\mathsf H_e=0$ the answer is $0=\mathsf H_e\mathsf R_e$; otherwise it is
+$\mathsf R_e=\mathsf H_e\mathsf R_e$. The other steps do not affect the answers. The
+identity follows from \cref{lem:marginal}.
+\end{proof}
+
+In particular, the touched vertices, hits and old--old hits of the enhanced
+experiment are exactly those of \cref{sec:hits} for $T$ run on $G$, so
+\cref{lem:hits} and \cref{cor:hits} apply to them.
+
+\paragraph{The forest and the posterior distribution of the signs.}
+We first record some simple structural properties of the protocol.
+
+\begin{fact}\label{fact:forest}
+At every moment of the enhanced experiment:
+\begin{enumerate}[label=(\alph*)]
+\item the nodes and links form a rooted forest, and every link joins two nodes on
+consecutive levels;
+\item every child node has a later touch time than its parent;
+\item the coefficient of a link between levels $j-1$ and $j$ is $\pm\gamma_j$; it is
+$\pm\theta$ unless $j=k$, in which case it is $\pm h$, and we call the link
+\emph{terminal};
+\item at the end of every query, every node at level $1$ is known.
+\end{enumerate}
+\end{fact}
+
+\begin{proof}
+A link is created only in step~4(ii), and it attaches the node of $c$, created in
+step~3 of the same query, as a new child of an existing node; this
+gives~(a) and~(c). In step~3, $c$ is touched after $o$, whose node has a touch
+time no later than that of $o$; this gives~(b). Part~(d) holds because of step~5.
+\end{proof}
+
+The orientation of the forest records the order of discovery, not the order of
+levels: a child can lie one level above or one level below its parent, so a
+path in the forest may go up and down in level. Since every link changes the
+level by exactly one, however, a path from a node at level $i$ to a terminal
+link has at least $k-1-i$ links; this is how the levels enter the information
+bound of \cref{sec:info}.
+
+\begin{lemma}[Posterior]\label{lem:posterior}
+Fix $h\in[0,H]$ and $\mathcal L$, and consider any moment of the enhanced experiment and
+any record of positive probability up to that moment. Conditional on the record:
+\begin{enumerate}[label=(\alph*)]
+\item the signs of the untouched positive-level vertices are independent uniform
+signs, independent of the signs of the nodes;
+\item the signs $\xi=(\xi_v)_v$ of the nodes have conditional distribution
+proportional to
+\begin{equation}\label{eq:posterior}
+  \prod_{v\ \text{known}}\ind[\xi_v=\sigma_v]\;\prod_{\text{links } c}\bigl(1+\beta_c\,\xi_{\parent(c)}\xi_c\bigr),
+\end{equation}
+where $\sigma_v$ is the disclosed sign of the known node $v$.
+\end{enumerate}
+\end{lemma}
+
+\begin{proof}
+We argue by induction over the steps of the experiment; initially there are no
+nodes, and all signs are independent and uniform. Touching a vertex reveals
+nothing, and a newly touched vertex had a uniform sign independent of the
+record by~(a); so a new node without links is consistent with~(b). Revealing a
+hit bit gives no information about the signs. Consider a product bit $\mathsf Y_e$.
+\begin{itemize}
+\item If both endpoints were touched before the query, then their nodes are known
+after step~2, so the likelihood of $\mathsf Y_e$, namely $\ind[\mathsf Y_e=\xi_x\xi_y]$ or
+$\frac12(1+\mathsf Y_e\gamma_j\xi_x\xi_y)$, depends only on known signs, and the
+posterior of the hidden signs does not change.
+\item Otherwise there is a child $c$, whose sign is, by~(a), uniform and independent
+of all other signs given the record so far. In case~(i), the likelihood is
+$\ind[\xi_c=\mathsf Y_e\eps_o\xi_{v}]$, where $v$ is the node of $o$; summing over $\xi_c$
+shows that $\mathsf Y_e$ is uniform whatever the other signs are, so their posterior
+does not change, and $\xi_c$ becomes the known multiple $\mathsf Y_e\eps_o$ of $\xi_v$.
+In case~(ii), the likelihood is $\frac12(1+\mathsf Y_e\gamma_j\xi_c\xi_o)=
+\frac12(1+\beta_c\xi_v\xi_c)$, which adds the factor for the new link
+to~\eqref{eq:posterior}.
+\end{itemize}
+A retention bit has a conditional distribution that depends only on the product
+bit (for interacting pairs) or, for a non-interacting pair, on the levels and
+on the sign of a level-$1$ endpoint, if there is one; such an endpoint belongs to
+a known node at this point by \cref{fact:forest}(d) and step~5. So retention bits
+do not change the posterior of the hidden signs. Finally, a disclosure of $x$ has
+likelihood $\ind[\xi_x=\sigma_x]$, which adds a factor to~\eqref{eq:posterior}. Part~(a)
+is preserved because the sign of an untouched vertex never enters a likelihood.
+\end{proof}
+
+\begin{lemma}[Informative observations]\label{lem:informative}
+Each revealed value has, given the record so far, a conditional distribution
+whose support does not depend on $h\in[0,H]$. This distribution does not depend
+on $h$ at all, except in the following two cases:
+\begin{enumerate}[label=(\alph*)]
+\item disclosures;
+\item product bits of hits whose endpoints were both touched before the query and
+lie at levels $k-1$ and $k$ (\emph{terminal old--old products}). Such a bit equals
+$\xi_x\xi_y$, which is determined by the record, with probability $(1+h)/2$; its
+conditional score has absolute value at most $1/(1-h)\le2$, and its
+conditional Fisher information is at most $4$.
+\end{enumerate}
+\end{lemma}
+
+\begin{proof}
+Hit bits are Bernoulli($p$). A product bit with a child is uniform, as shown in
+the proof of \cref{lem:posterior}. A product bit between two old endpoints depends
+on their known signs and on $\gamma_j$, which equals $h$ only when the levels are
+$k-1$ and $k$; this is~(b), and the score bound follows from
+$\partial_h\ln\frac{1\pm h}{2}=\pm\frac1{1\pm h}$ and $h\le H\le1/2$. Retention bits
+depend on product bits or known signs through the factors $c_i$, $1$, $2a$, $0$,
+or $W_{\tau\nu}$ for non-interacting pairs, which involves only $c_0$, $a$ and $\theta$
+(recall $k\ge2$). Finally, both outcomes of a disclosure have positive probability,
+since all factors in~\eqref{eq:posterior} are positive.
+\end{proof}
+
+Let $\cX$ be the set of disclosed nodes. For $x\in\cX$ let $\cI_x$ be the
+conditional Fisher information of the disclosure of $x$, given the record before
+it, and let $O_{\mathrm{term}}$ be the number of terminal old--old products. By the
+chain rule (\cref{lem:chain}) and \cref{lem:informative},
+\begin{equation}\label{eq:info-accounting}
+  \cI^{(\mathcal L)}(h)\le\E_h^{(\mathcal L)}\Bigl[\sum_{x\in\cX}\cI_x\Bigr]+4\,\E_h^{(\mathcal L)}[O_{\mathrm{term}}].
+\end{equation}
+
+%=============================================================================
+\section{Bounding the information}\label{sec:info}
+%=============================================================================
+
+In this section we bound the right-hand side of~\eqref{eq:info-accounting} and
+prove \cref{prop:indist}. Fix $h\in[0,H]$ and a level assignment $\mathcal L$. Only
+terminal links depend on $h$, and a disclosure can be informative for two
+reasons: its hidden path may itself contain terminal links, or observations in
+other branches may already have made the subtree fields along the path sensitive to $h$.
+We pay for the first reason through the loads, and for the second through a
+potential function that decreases whenever accumulated sensitivity is used.
+Recall $\rho=L\theta$ and let $\omega=L\rho=L^{12}s$. For large $n$, $\rho<\omega<1$ and
+$2\theta\le1/L$ by~\ref{P2}.
+
+\paragraph{Plan of the section.} By~\eqref{eq:info-accounting}, it suffices to
+bound the expected total conditional Fisher information of the disclosures and
+the expected number of terminal old--old products. To each disclosure we assign
+an \emph{energy}, determined by the record before it, with two parts: the first
+measures the sensitivity to $h$ that earlier observations have accumulated along
+the hidden path, and the second accounts for the terminal links on the path.
+\Cref{lem:one} bounds the information of a disclosure by a constant times its
+energy. The first part of the energy is the delicate one, since disclosures in
+many different branches may all contribute to the sensitivity of a common
+ancestor; a potential function (\cref{lem:potential}) shows that, in expectation
+over the whole experiment, the first parts are paid for by the second parts.
+Finally, \cref{lem:loads,lem:counting} bound the second parts by counting the
+disclosures, with weights that grow with the level. Altogether,
+$H^2\,\overline{\cI}(h)$ is at most a constant times $p^2q\,L^{24k-2}/s^3$, which
+is at most a constant times $1/L^2$ for our budget $q$.
+
+\paragraph{Subtree fields and their sensitivities.}
+Fix a moment of the experiment and the record up to it. For a hidden node $v$,
+let $\mathcal T(v)$ be the set of nodes of the subtree rooted at $v$, and define the
+\emph{subtree weights}
+\[
+  \Psi_v^\sigma=\sum_\xi\ \prod_{c\in\mathcal T(v)\setminus\{v\}}\bigl(1+\beta_c\,\xi_{\parent(c)}\xi_c\bigr)
+  \qquad(\sigma=\pm),
+\]
+where the sum is over the assignments $\xi$ of signs to the hidden nodes of
+$\mathcal T(v)$ with $\xi_v=\sigma$, and known nodes have their disclosed signs. These are
+positive. The \emph{subtree field} of $v$ is $\ell_v=\frac12\ln(\Psi_v^+/\Psi_v^-)$; it is the field (in the sense of \cref{sec:signs}) that $\xi_v$ would have if only the subtree of $v$ were present. For a
+non-root node $v$ let $b_v=\artanh\beta_v$, and let $\chi_v=1$ if the link from $v$
+to its parent is terminal and $\chi_v=0$ otherwise; for a root, $b_v=\chi_v=0$. For
+a fixed record, all these quantities are differentiable functions of $h$; we
+write $\dot\ell_v=\partial_h\ell_v$ and $\dot b_v=\partial_hb_v$ for their derivatives
+\emph{at a fixed record}. We call $\dot\ell_v$ the \emph{sensitivity} of $v$.
+
+\begin{lemma}[Subtree fields]\label{lem:fields}
+\begin{enumerate}[label=(\alph*)]
+\item Conditional on the record and on $\xi_{\parent(v)}=\sigma$, the sign of a hidden
+non-root node $v$ has field $\ell_v+\sigma b_v$. Conditional on the record, a hidden
+root $v$ has field $\ell_v$.
+\item For $h\in[0,H]$, $|b_v|\le2\theta$ and $|\dot b_v|\le2\chi_v$.
+\item Creating a node (in step~3 or~4(ii)) does not change the subtree field of any
+existing node, as a function of $h$; a new node has subtree field identically $0$.
+\item Revealed values other than disclosures do not change any subtree field.
+\item Let $x$ be a hidden node with hidden path $x=v_0,v_1,\dots,v_m$. Disclosing
+$\xi_x=y$ changes the subtree fields of $v_1,\dots,v_m$ and of no other hidden node;
+the subtree field of $v_j$ increases by
+\[
+  u_j=\frac12\ln\frac{P^+_j(y)}{P^-_j(y)},\qquad
+  P^\sigma_j(y)=\Pr\bigl[\xi_x=y\bigm|\text{record},\ \xi_{v_j}=\sigma\bigr].
+\]
+\end{enumerate}
+\end{lemma}
+
+\begin{proof}
+(a) By \cref{lem:posterior}, the posterior is a product of link factors over the
+forest. Conditioning on $\xi_{\parent(v)}=\sigma$ makes the signs in $\mathcal T(v)$
+independent of all other signs, with joint distribution proportional to
+$(1+\beta_v\sigma\xi_v)$ times the link factors inside $\mathcal T(v)$. Summing over the
+nodes of $\mathcal T(v)\setminus\{v\}$ leaves a distribution of $\xi_v$ proportional to
+$(1+\beta_v\sigma\xi_v)\Psi_v^{\xi_v}\propto\exp\bigl(\xi_v(\ell_v+\sigma b_v)\bigr)$,
+by~\eqref{eq:link-exp}. For a root there is no incoming link.
+(b) We have $|\beta_v|\le\theta\le1/2$, and $\beta_v$ is either constant or $\pm h$, the
+latter exactly when the link is terminal; apply \cref{fact:calc}(a).
+(c) A new root forms a separate tree. For a new leaf $c$ attached to $w$, the
+factor of $c$ in $\Psi_{w'}^\sigma$, for $w'=w$ or an ancestor of $w$, is
+$\sum_{\xi_c}(1+\beta_c\xi_w\xi_c)=2$ for both values of $\xi_w$; so all these weights are
+doubled and the subtree fields do not change. The new node has $\Psi^+=\Psi^-=1$.
+(d) By the proof of \cref{lem:posterior}, the only other changes of the forest
+are the creation of nodes and links, covered by~(c), and the addition of a
+vertex to an existing node, which does not change any weight.
+(e) If $x\in\mathcal T(v)$, disclosing $\xi_x=y$ multiplies $\Psi_v^\sigma$ by
+$\Pr[\xi_x=y\mid\text{record},\xi_v=\sigma]$, because conditioning on $\xi_v$ separates
+$\mathcal T(v)$ from the rest of the forest. If the path from $x$ to $v$ contains a known
+node, this probability does not depend on $\sigma$, and $\ell_v$ does not change; this
+is the case for all ancestors of $x$ beyond $v_m$. If $x\notin\mathcal T(v)$, then
+$\Psi_v^\pm$ does not change. For $v=v_j$ the subtree field increases by $u_j$.
+\end{proof}
+
+Just before a disclosure of $x$, with hidden path $v_0,\dots,v_m$, define the
+\emph{energies}
+\begin{equation}\label{eq:energies}
+  \cD_x=\sum_{j=0}^m\rho^{2j}\,\dot\ell_{v_j}^{\,2},\qquad
+  \cJ_x=L^2\sum_{j=0}^m\rho^{2j}\chi_{v_j},\qquad
+  \cE_x=\cD_x+\cJ_x .
+\end{equation}
+The energy $\cD_x$ records the sensitivity that has already accumulated along the
+path, and $\cJ_x$ records the terminal links on the path, with a factor $L^2$ of
+slack. Both are determined by the record before the disclosure. Note that
+$\rho^j|\dot\ell_{v_j}|\le\sqrt{\cE_x}$, and that $\chi_{v_j}=1$ implies
+$L\rho^j\le\sqrt{\cE_x}$.
+
+\paragraph{An example.} The following situation shows why the energy needs its
+first part. Let $k=2$, so that the links between levels $1$ and $2$ are terminal.
+Suppose that a hidden root $v$ at level $2$ has acquired $m$ children at level
+$1$, with $m\rho^2<1$, through noisy products (links of strength $\pm h$), and
+that the children have been disclosed in step~5. Then the subtree field of $v$
+is $\ell_v=S\artanh h$, where $S$ is a sum of $m$ signs determined by the record;
+at $h=0$ its sensitivity is $\dot\ell_v=S$. If $v$ is now disclosed, for
+instance in step~2 of a later query, this disclosure has conditional Fisher
+information $S^2$ at $h=0$, although its hidden path, which consists of $v$
+alone, contains no terminal link, so that $\cJ_v=0$; the first part
+$\cD_v=S^2$ of the energy accounts for it. For a fixed schedule of queries, $S$
+is a sum of $m$ independent uniform signs at $h=0$, so that $\E S^2=m$, which is
+paid for by the terminal parts $\cJ=L^2$ of the $m$ disclosures of the
+children. However, $S^2$ can be as large as $m^2$. This is why the potential
+argument works with expectations, and why it needs the bound of
+\cref{lem:one}(c) on the \emph{mean} change of the sensitivity.
+
+\paragraph{One disclosure.}
+The next lemma bounds the score of a single disclosure, and the changes that it
+causes in the sensitivities along its hidden path, in terms of the energy
+$\cE_x$.
+
+\begin{lemma}[One disclosure]\label{lem:one}
+Suppose $L\ge4$ and $2\theta\le1/L$. Let $x$ be a hidden node with hidden path
+$v_0,\dots,v_m$, and write $\cE=\cE_x$. For each outcome $y=\pm$:
+\begin{enumerate}[label=(\alph*)]
+\item $\bigl|\partial_h\ln\Pr[\xi_x=y\mid\text{record}]\bigr|\le8\sqrt{\cE}$; consequently
+$\cI_x\le64\,\cE$;
+\item for $1\le j\le m$, the change $\Delta_j$ of the sensitivity $\dot\ell_{v_j}$
+caused by the disclosure satisfies $|\Delta_j|\le8(2/L)^j\sqrt{\cE}$;
+\item for $1\le j\le m$, the mean change satisfies
+$\bigl|\E[\Delta_j\mid\text{record}]\bigr|\le64(2\theta)^j\sqrt{\cE}$, where the
+expectation is over the outcome $y$.
+\end{enumerate}
+\end{lemma}
+
+The mean change in~(c) is far smaller than the possible change in~(b), by a
+factor $(L\theta)^j=\rho^j$. This is what allows many disclosures below the same
+ancestor without letting its sensitivity grow systematically
+(\cref{lem:potential}).
+
+\begin{proof}
+Fix the outcome $y$ and write $P^\sigma_j=P^\sigma_j(y)$ for $0\le j\le m$; thus
+$P^\sigma_0=\ind[\sigma=y]$. For $w\in\R$ let
+\[
+  g_j(w)=\ln\frac{e^wP^+_j+e^{-w}P^-_j}{e^w+e^{-w}}
+\]
+be the log-probability of the outcome when $v_j$ has field $w$.
+
+\emph{Step 1: recursion.} By \cref{lem:fields}(a), conditional on
+$\xi_{v_{j+1}}=\sigma$ the sign of $v_j$ has field $\ell_{v_j}+\sigma b_{v_j}$, and given
+$\xi_{v_j}$ the disclosed sign does not depend on $\xi_{v_{j+1}}$. Hence, for
+$0\le j<m$,
+\begin{equation}\label{eq:recursion}
+  \ln P^\sigma_{j+1}=g_j\bigl(\ell_{v_j}+\sigma b_{v_j}\bigr),
+\end{equation}
+and likewise $\ln\Pr[\xi_x=y\mid\text{record}]=g_m(w^*)$, where
+$w^*=\ell_{v_m}+\sigma^*b_{v_m}$ if the parent of $v_m$ is known with sign $\sigma^*$,
+and $w^*=\ell_{v_m}$ if $v_m$ is a root.
+
+\emph{Step 2: influence of a boundary sign.} For $j\ge1$ let $u_j$ be as in
+\cref{lem:fields}(e). Direct differentiation gives
+\begin{alignat*}{2}
+  g_0'(w)&=y-\tanh w,&\qquad g_j'(w)&=\tanh(w+u_j)-\tanh w,\\
+  g_0''(w)&=-\sech^2w,&\qquad g_j''(w)&=\sech^2(w+u_j)-\sech^2w,
+\end{alignat*}
+so by \cref{fact:calc}(b), $|g_0'|\le2$, $|g_0''|\le1$, and $|g_j'|,|g_j''|\le|u_j|$ for
+$j\ge1$. By~\eqref{eq:recursion},
+$u_{j+1}=\frac12\bigl(g_j(\ell_{v_j}+b_{v_j})-g_j(\ell_{v_j}-b_{v_j})\bigr)$, so
+$|u_{j+1}|\le|b_{v_j}|\sup|g_j'|\le2\theta\sup|g_j'|$. By induction, with
+$a_j=2(2\theta)^j$,
+\begin{equation}\label{eq:aj}
+  \sup|g_j'|\le a_j,\qquad\sup|g_j''|\le a_j,\qquad|u_j|\le a_j\ (j\ge1).
+\end{equation}
+
+\emph{Step 3: scores.} For $j\ge1$ let $s^\sigma_j=\partial_h\ln P^\sigma_j$ (both
+$P^\pm_j$ are positive for $j\ge1$). For $j=0$, the probabilities
+$P^\sigma_0\in\{0,1\}$ do not depend on $h$, and we set $s^\sigma_0=0$ by convention;
+note that $\partial_hg_0(w)=0$ at fixed $w$. Let $K_j=\max_\sigma|s^\sigma_j|$. At fixed $w$, $\partial_hg_j(w)=\zeta_j(w)s^+_j+(1-\zeta_j(w))s^-_j$
+with $\zeta_j(w)=e^wP^+_j/(e^wP^+_j+e^{-w}P^-_j)\in[0,1]$, a weighted average of the two
+scores; hence $|\partial_hg_j(w)|\le K_j$. Differentiating~\eqref{eq:recursion},
+with $w_\sigma=\ell_{v_j}+\sigma b_{v_j}$,
+\begin{equation}\label{eq:score-rec}
+  s^\sigma_{j+1}=(\partial_hg_j)(w_\sigma)+g_j'(w_\sigma)\bigl(\dot\ell_{v_j}+\sigma\dot b_{v_j}\bigr),
+\end{equation}
+so that $K_{j+1}\le K_j+a_j(|\dot\ell_{v_j}|+2\chi_{v_j})$, using
+\cref{lem:fields}(b); the same bound with $j=m$ holds for the actual score
+$\partial_hg_m(w^*)$. Now $|\dot\ell_{v_j}|\le\rho^{-j}\sqrt{\cE}$ and
+$\chi_{v_j}\le\rho^{-j}\sqrt{\cE}/L$, and $a_j\rho^{-j}=2(2/L)^j$; therefore
+\begin{equation}\label{eq:increment}
+  a_j\bigl(|\dot\ell_{v_j}|+2\chi_{v_j}\bigr)\le2(2/L)^j(1+2/L)\sqrt{\cE}\le3(2/L)^j\sqrt{\cE}.
+\end{equation}
+Summing over $j\ge0$ and using $2/L\le1/2$, the actual score and all $K_j$ are at
+most $6\sqrt{\cE}$. This proves~(a).
+
+\emph{Step 4: change of sensitivity.} By \cref{lem:fields}(e), $\Delta_j=\dot u_j$.
+Differentiating $u_{j+1}=\frac12(g_j(w_+)-g_j(w_-))$ gives three terms:
+\[
+  \dot u_{j+1}=\tfrac12\bigl[(\partial_hg_j)(w_+)-(\partial_hg_j)(w_-)\bigr]
+  +\tfrac12\bigl[g_j'(w_+)-g_j'(w_-)\bigr]\dot\ell_{v_j}
+  +\tfrac12\bigl[g_j'(w_+)+g_j'(w_-)\bigr]\dot b_{v_j}.
+\]
+In the first term, $(\partial_hg_j)(w)=s^-_j+\zeta_j(w)(s^+_j-s^-_j)$, where
+$\zeta_j(w)=e^{w+u_j}/(e^{w+u_j}+e^{-w-u_j})$ is $\frac12$-Lipschitz in $w$; since
+$|w_+-w_-|=2|b_{v_j}|$ and $s^+_j-s^-_j=2\dot u_j$, the first term is at most
+$|b_{v_j}||\dot u_j|\le2\theta|\Delta_j|$ (it vanishes for $j=0$, and we set
+$\Delta_0=0$). The second term is at most $a_j|b_{v_j}||\dot\ell_{v_j}|\le
+2\theta a_j|\dot\ell_{v_j}|$, and the third at most $2a_j\chi_{v_j}$. As
+in~\eqref{eq:increment},
+\[
+  |\Delta_{j+1}|\le2\theta|\Delta_j|+2(2/L)^j\bigl(2\theta+2/L\bigr)\sqrt{\cE}
+  \le\frac1L|\Delta_j|+\frac6L\Bigl(\frac2L\Bigr)^j\sqrt{\cE}.
+\]
+By induction from $\Delta_0=0$, $|\Delta_j|\le6(2/L)^j\sqrt{\cE}$, which proves~(b).
+
+\emph{Step 5: mean change.} Fix $1\le j\le m$. Let $P_\pm=P^\pm_j(\cdot)$ be the two
+conditional distributions of the outcome given $\xi_{v_j}=\pm$, and let $P_*$ be its
+actual distribution given the record. Then $P_*=\zeta P_++(1-\zeta)P_-$, where
+$\zeta=\Pr[\xi_{v_j}=+\mid\text{record}]$. By Step~4, $\Delta_j(y)=\frac12(s^+_j(y)-s^-_j(y))$,
+where $s^\pm_j$ is the score of $P_\pm$. Each score has mean zero under its \emph{own}
+distribution (\cref{lem:fisher-test}(a)), so
+\[
+  2\,\E[\Delta_j\mid\text{record}]=\sum_yP_*(y)\bigl(s^+_j(y)-s^-_j(y)\bigr)
+  =\sum_y\bigl(P_-(y)-P_+(y)\bigr)\bigl((1-\zeta)s^+_j(y)+\zeta\,s^-_j(y)\bigr).
+\]
+Since $P_+(y)/P_-(y)=e^{2u_j(y)}$, we have
+$|P_+(y)-P_-(y)|\le e^{2|u_j(y)|}-1\le4|u_j(y)|\le8(2\theta)^j$ by~\eqref{eq:aj} and
+\cref{fact:calc}(e), and $|s^\pm_j|\le K_j\le6\sqrt{\cE}$ by Step~3. Summing over the
+two outcomes gives $2|\E[\Delta_j\mid\text{record}]|\le2\cdot8(2\theta)^j\cdot6\sqrt{\cE}$, so
+$|\E[\Delta_j\mid\text{record}]|\le48(2\theta)^j\sqrt{\cE}$, which proves~(c). Note
+that no derivative of the mixture weight $\zeta$ was needed.
+\end{proof}
+
+\paragraph{Loads.}
+The extra-disclosure rule keeps all loads bounded, and it does not cause too
+many extra disclosures. To count disclosures, we give a disclosure at level $i$
+the weight $\omega^{-2i}$, which increases with the level: by
+\cref{lem:counting}(a) below, $\omega^{2(k-1)}\cdot\omega^{-2i}=\omega^{2(k-1-i)}$
+bounds the energy $\cJ_x$ of a disclosure $x$ at level $i$ up to a factor $2L^2$,
+because the hidden path of $x$ needs at least $k-1-i$ links to reach a terminal
+link.
+
+\begin{lemma}[Loads]\label{lem:loads}
+Suppose $\rho<1$, $\omega<1$ and $L\ge2$.
+\begin{enumerate}[label=(\alph*)]
+\item Whenever a node $x$ is disclosed, every node $v_1,\dots,v_m$ on its hidden path
+above $x$ has load less than $1$ before the disclosure, and hence less than
+$1+\rho^2<2$ after it. In particular every hidden node always has load less than
+$2$.
+\item Let $\cX_{\mathrm{ord}}\subseteq\cX$ be the set of ordinary disclosures, and for a node
+$x$ let $\mathrm{wt}(x)=\omega^{-2\lev(x)}$. Then
+$\sum_{x\in\cX}\mathrm{wt}(x)\le2\sum_{x\in\cX_{\mathrm{ord}}}\mathrm{wt}(x)$.
+\end{enumerate}
+\end{lemma}
+
+\begin{proof}
+(a) An ordinary disclosure happens only when the extra-disclosure rule has
+finished, so at that moment no hidden node has load at least $1$. An extra
+disclosure discloses the earliest-touched node of load at least $1$; by
+\cref{fact:forest}(b), every strict ancestor of $x$ was touched earlier, so it has
+load less than $1$. Each disclosure adds at most $\rho^2$ to any load. Loads change
+only through disclosures, so a hidden node with load at least $1$ is never again
+on the hidden path of a disclosure before it is itself disclosed.
+
+(b) Consider the \emph{weighted load} $\sum_v\mathrm{wt}(v)m_v$. A disclosure of $x$ increases
+it by
+\[
+  \sum_{j=1}^m\mathrm{wt}(v_j)\rho^{2j}\le\mathrm{wt}(x)\sum_{j\ge1}\omega^{-2j}\rho^{2j}
+  =\mathrm{wt}(x)\sum_{j\ge1}L^{-2j}=\frac{\mathrm{wt}(x)}{L^2-1},
+\]
+because $\lev(v_j)\le\lev(x)+j$ (\cref{fact:forest}(a)) and $\omega<1$. An extra
+disclosure of $x$ happens when $m_x\ge1$, so its weight is at most $\mathrm{wt}(x)m_x$. Each
+node is disclosed at most once and loads never decrease, so the total weight of
+the extra disclosures is at most the total weighted load ever created, which is at
+most $(L^2-1)^{-1}\sum_{x\in\cX}\mathrm{wt}(x)$. Hence
+\[
+  \Bigl(1-\frac1{L^2-1}\Bigr)\sum_{x\in\cX}\mathrm{wt}(x)\le\sum_{x\in\cX_{\mathrm{ord}}}\mathrm{wt}(x),
+\]
+and $1-1/(L^2-1)\ge1/2$ for $L\ge2$.
+\end{proof}
+
+\paragraph{A potential for reused information.}
+Define the \emph{potential}
+\[
+  \Phi=\sum_{v\ \text{hidden}}(3-m_v)\,\dot\ell_v^{\,2}.
+\]
+
+\begin{lemma}[Potential]\label{lem:potential}
+Suppose $L\ge4$, $2\theta\le1/L$, $\rho<1$ and $\omega<1$.
+\begin{enumerate}[label=(\alph*)]
+\item $\Phi\ge0$ at all times, and $\Phi=0$ at the start.
+\item Revealed values other than disclosures do not change $\Phi$.
+\item At a disclosure of $x$, $\E[\Phi_{\mathrm{after}}-\Phi_{\mathrm{before}}\mid\text{record}]
+\le-\cD_x+\frac{1920}{L}\,\cE_x$.
+\end{enumerate}
+Consequently, if $L\ge3840$, then
+$\E^{(\mathcal L)}_h\bigl[\sum_{x\in\cX}\cE_x\bigr]\le2\,\E^{(\mathcal L)}_h\bigl[\sum_{x\in\cX}\cJ_x\bigr]$.
+\end{lemma}
+
+\begin{proof}
+(a) Loads are less than $2$ (\cref{lem:loads}), so the coefficients $3-m_v$ are
+positive. (b) Loads change only at disclosures, and by \cref{lem:fields}(c),(d)
+no other revealed value changes a subtree field, while new nodes have subtree field identically
+$0$ and hence sensitivity $0$.
+
+(c) Let $v_0=x,v_1,\dots,v_m$ be the hidden path, and let $m'_{v_j}=m_{v_j}+\rho^{2j}$ be
+the loads after the disclosure. By \cref{lem:fields}(e), only the terms of
+$v_0,\dots,v_m$ change, and
+\[
+  \Phi_{\mathrm{after}}-\Phi_{\mathrm{before}}
+  =-(3-m_x)\dot\ell_x^{\,2}-\sum_{j=1}^m\rho^{2j}\dot\ell_{v_j}^{\,2}
+  +\sum_{j=1}^m(3-m'_{v_j})\Bigl[\bigl(\dot\ell_{v_j}+\Delta_j\bigr)^2-\dot\ell_{v_j}^{\,2}\Bigr].
+\]
+The first two terms are at most $-\cD_x$, since $3-m_x\ge1$. In the last sum the
+coefficients lie in $[0,3]$ by \cref{lem:loads}(a) and are determined by the
+record. By \cref{lem:one}(b),(c) and $|\dot\ell_{v_j}|\le\rho^{-j}\sqrt{\cE_x}$,
+\[
+  \E\Bigl[\bigl(\dot\ell_{v_j}+\Delta_j\bigr)^2-\dot\ell_{v_j}^{\,2}\Bigm|\text{record}\Bigr]
+  =2\dot\ell_{v_j}\E[\Delta_j\mid\text{record}]+\E[\Delta_j^2\mid\text{record}]
+  \le\bigl(128(2\theta/\rho)^j+64(2/L)^{2j}\bigr)\cE_x .
+\]
+Since $2\theta/\rho=2/L\le1/2$, we have $\sum_{j\ge1}(2/L)^j\le4/L$ and
+$\sum_{j\ge1}(2/L)^{2j}\le4/(3L)$; multiplying by $3$ and summing over $j$ gives the
+bound $3(512/L+256/(3L))\cE_x\le1920\,\cE_x/L$.
+
+For the consequence, let $\eps=1920/L\le1/2$. The number of disclosures is at most
+the number of nodes, which is finite. Summing~(c) over all disclosures and
+using~(a) and~(b),
+\[
+  0\le\E\,\Phi_{\mathrm{end}}\le\E\sum_{x\in\cX}\bigl(-\cD_x+\eps\,\cE_x\bigr),
+\]
+so $(1-\eps)\E\sum\cD_x\le\eps\,\E\sum\cJ_x$, which gives
+$\E\sum\cE_x\le\E\sum\cJ_x/(1-\eps)\le2\E\sum\cJ_x$.
+\end{proof}
+
+The role of the potential can be described as follows. A disclosure below a
+node $v$ may change the sensitivity $\dot\ell_v$, and a later disclosure through
+$v$ can then convert this accumulated sensitivity into information. The
+potential keeps an account of the accumulated sensitivities. On the one hand, a
+disclosure that uses the sensitivities along its path (through the term
+$\cD_x$) pays for them: removing $x$ and increasing the loads of its ancestors
+lowers the potential by at least $\cD_x$. On the other hand, the changes of the
+sensitivities caused by the disclosure raise the potential by the cross term
+$2\dot\ell_{v_j}\E[\Delta_j]$ and the second-order term $\E[\Delta_j^2]$. By
+\cref{lem:one}(c) the mean change $\E[\Delta_j]$ is so small that the cross term
+is controlled even though $\dot\ell_{v_j}$ may be as large as $\rho^{-j}\sqrt{\cE_x}$,
+and by \cref{lem:one}(b) the second-order term is small as well; together they
+amount to at most $1920\,\cE_x/L$. The loads guarantee that a node cannot be used
+too often before it is disclosed, so that the coefficients $3-m_v$ remain
+positive.
+
+\paragraph{Counting disclosures.}
+Finally, we bound the energies $\cJ_x$, and we count the ordinary disclosures and
+the terminal old--old products.
+
+\begin{lemma}[Counting]\label{lem:counting}
+For all sufficiently large $n$:
+\begin{enumerate}[label=(\alph*)]
+\item for every disclosure $x$, $\cJ_x\le2L^2\omega^{2(k-1)}\mathrm{wt}(x)$;
+\item $\E_h\bigl[\sum_{x\in\cX_{\mathrm{ord}}}\mathrm{wt}(x)\bigr]\le50\,pq/s$;
+\item $\E_h[O_{\mathrm{term}}]\le16\,pq\,\omega^{2(k-1)}$.
+\end{enumerate}
+Here $\E_h$ denotes the expectation over the world, including the levels.
+\end{lemma}
+
+\begin{proof}
+(a) If $\chi_{v_j}=1$, then the link from $v_j$ to its parent is terminal, so
+$\lev(v_j)\ge k-1$; and $\lev(v_j)\le\lev(x)+j$ by \cref{fact:forest}(a). Hence
+$j\ge k-1-\lev(x)$, and since $\omega<1$,
+$\rho^{2j}=L^{-2j}\omega^{2j}\le L^{-2j}\omega^{2(k-1-\lev(x))}$. Summing,
+$\cJ_x\le L^2\omega^{2(k-1)}\mathrm{wt}(x)\sum_{j\ge0}L^{-2j}\le2L^2\omega^{2(k-1)}\mathrm{wt}(x)$.
+
+(b) Ordinary disclosures occur in step~5, at most once for each touched vertex at
+level $1$, with weight $\omega^{-2}$, and in step~2, at most twice for each old--old
+hit between interacting levels $i$ and $j$, with total weight at most
+$\omega^{-2i}+\omega^{-2j}$. By \cref{cor:hits}, using $p\cdot pq=r\le1$ and
+$z_i=s^i$,
+\[
+  \E_h\Bigl[\sum_{\cX_{\mathrm{ord}}}\mathrm{wt}\Bigr]\le\frac{2pq\,z_1}{\omega^2}
+  +\sum_{\{i,j\}}\bigl(\omega^{-2i}+\omega^{-2j}\bigr)\,8p\,(pqz_i)(pqz_j)
+  \le\frac{2pq}{L^{24}s}+8pq\sum_{\{i,j\}}\bigl(\omega^{-2i}+\omega^{-2j}\bigr)s^{i+j},
+\]
+where the sum is over unordered pairs of interacting levels. A term
+$\omega^{-2i}s^{i+j}$ with $|i-j|\le1$ equals $(s/\omega)^{2i}s^{j-i}\le L^{-24i}/s$, and
+each level $i$ contributes at most four such terms; so the last sum is at most
+$\frac4s\sum_{i\ge1}L^{-24i}\le\frac6s$, and the bound is at most $50pq/s$.
+
+(c) By \cref{cor:hits},
+$\E_hO_{\mathrm{term}}\le8p(pqz_{k-1})(pqz_k)\le8pq\,s^{2k-1}\le16\,pq\,\omega^{2(k-1)}$,
+as $s\le\omega$.
+\end{proof}
+
+\begin{proof}[Proof of \cref{prop:indist}]
+Let $n$ be large enough that $L\ge3840$, $2\theta\le1/L$, $\rho<\omega<1$, and the
+preceding lemmas apply. By \cref{fact:norepeat} we may assume that $T$ has no
+repeated queries. Fix $h\in[0,H]$. Averaging~\eqref{eq:info-accounting} over the
+levels and applying \cref{lem:one}(a), \cref{lem:potential},
+\cref{lem:counting}(a), \cref{lem:loads}(b) and \cref{lem:counting}(b),(c) in turn,
+\begin{align*}
+  \overline{\cI}(h)
+  &\le64\,\E_h\Bigl[\sum_{x\in\cX}\cE_x\Bigr]+4\,\E_h[O_{\mathrm{term}}]
+   \le128\,\E_h\Bigl[\sum_{x\in\cX}\cJ_x\Bigr]+4\,\E_h[O_{\mathrm{term}}]\\
+  &\le256\,L^2\omega^{2(k-1)}\,\E_h\Bigl[\sum_{x\in\cX}\mathrm{wt}(x)\Bigr]+4\,\E_h[O_{\mathrm{term}}]
+   \le512\,L^2\omega^{2(k-1)}\cdot50\,\frac{pq}{s}+64\,pq\,\omega^{2(k-1)}\\
+  &\le26000\,\Lambda,\qquad\text{where }\Lambda=L^2\,\frac{pq}{s}\,\omega^{2(k-1)} .
+\end{align*}
+By the definition~\eqref{eq:budget} of $q$, $pq\le p^{-1}s^3L^{-24k}$, so
+\[
+  H^2\Lambda=L^{20}s^{2k}\cdot L^2\frac{pq}{s}\cdot L^{24(k-1)}s^{2(k-1)}
+  \le L^{24k-2}s^{4k-3}\cdot p^{-1}s^3L^{-24k}=\frac{s^{4k}}{pL^2}=\frac1{L^2},
+\]
+using $s^{4k}=p$ from~\ref{P1}. By \cref{lem:replay} and
+\cref{lem:fisher-test}(c),
+\[
+  \bigl|\Pr_{\cD_H}[T(G)=1]-\Pr_{\cD_0}[T(G)=1]\bigr|
+  \le\frac H2\sup_{0\le h\le H}\sqrt{\overline{\cI}(h)}
+  \le\frac12\sqrt{26000\,H^2\Lambda}\le\frac{81}{L}\le\frac{100}{L}.
+  \qedhere
+\]
+\end{proof}
+
+%=============================================================================
+\section{The mean and the existential targets}\label{sec:targets}
+%=============================================================================
+
+\paragraph{The mean of the greedy set.}
+The lower bound for the mean target follows by applying the separation
+proposition to orders that do not depend on the graph.
+
+\begin{proof}[Proof of \cref{cor:mean-intro}]
+Let $\pi$ be a uniformly random order, independent of the graph. For each fixed
+order, the tree of depth $0$ that outputs it satisfies \cref{prop:separation}.
+Consider the null distribution, and let $F(G)$ be the fraction of orders $\pi$ with
+$p\,\MG(\pi)>77kL^3$. Averaging \cref{prop:separation} over $\pi$ gives
+$\E_{G\sim\cD_0}F(G)\le4n^{-16}$, so by Markov's inequality $F(G)\le n^{-2}$ except
+with probability $4n^{-14}$; also $G\in\cG_n$ except with probability $4n^{-16}$. If
+$G\in\cG_n$ and $F(G)\le n^{-2}$, then, as $\MG(\pi)\le n$ for every order,
+\[
+  p\,\Mbar(G)\le77kL^3+pn\cdot n^{-2}\le78kL^3 .
+\]
+Similarly, under $\cD_H$, except with probability $4n^{-16}+4n^{-14}$, we have
+$G\in\cG_n$ and $p\,\Mbar(G)\ge(1-n^{-2})L^5\ge L^5/2$. Since $\Mbar(G)$ does not depend
+on the output, condition~\ref{it:tp-sep} of \cref{lem:twopoint} holds for the mean
+target with $\kappa=L^4/p$ and $\eps=n^{-12}$, because $78AkL^3\le L^4<L^5/2$ for large
+$n$. Condition~\ref{it:tp-ind} is \cref{prop:indist}, and the rest of the proof is
+identical to that of \cref{thm:main}.
+\end{proof}
+
+\paragraph{A common answer for the existential target.}
+Let $m_*=L/(6pc_k)=n^{2/3}L^7/6$.
+
+\begin{proposition}[A common maximal independent set size]\label{prop:common}
+For all $\eps,\delta>0$ and all sufficiently large $n$, for every $k$ in the
+range~\eqref{eq:k-range} and every $h\in[0,H]$, with probability at least $1-\delta$
+the graph $G\sim\cD_h$ has an MIS $I$ with $(1-\eps)m_*\le|I|\le(1+\eps)m_*$.
+Consequently, for every $A>1$, the number $\frac{1+A}{2}m_*$ is, with probability at
+least $1-\delta$ under both $\cD_0$ and $\cD_H$, an $A$-estimate of $|I|$ for some MIS
+$I$ of $G$.
+\end{proposition}
+
+Thus an algorithm that asks no queries at all solves the existential target, with
+probability close to $1$, under both distributions used in the proof of
+\cref{thm:main}.
+
+\begin{proof}
+Let $\mathcal B$ be the set of vertices of type $(k,+)$, the plus vertices of the top
+level, and $N=|\mathcal B|$. Then $\E N=\mu_*:=nz_k/2=n^{5/6}/2$, and by the Chernoff
+bound $\mu_*/2\le N\le2\mu_*$ with probability $1-o(1)$. Condition on the types,
+assuming this. Inside $\mathcal B$ every pair is an edge independently with
+probability $b=pc_k=pL^{-6}$, in both distributions.
+
+\emph{A greedy scan of $\mathcal B$.} List $\mathcal B$ as $x_1<\dots<x_N$ and scan it greedily,
+ignoring all other vertices. Let $Y_j$ be the number of vertices accepted among
+$x_1,\dots,x_j$, and $X=Y_N$. Write $\varrho=1-b$ and $\alpha=\varrho^{-1}-1=b/(1-b)$. Given the
+scan of $x_1,\dots,x_j$, the vertex $x_{j+1}$ is accepted with probability
+$\varrho^{Y_j}$, so
+\[
+  \E\bigl[\varrho^{-Y_{j+1}}-\varrho^{-Y_j}\bigm|Y_1,\dots,Y_j\bigr]
+  =\varrho^{Y_j}\bigl(\varrho^{-Y_j-1}-\varrho^{-Y_j}\bigr)=\alpha .
+\]
+Hence $\E\,\varrho^{-X}=1+\alpha N$: the \emph{exponential potential} $\varrho^{-Y_j}$ grows
+by exactly $\alpha$ per candidate. (The scan of $\mathcal B$ increments $Y$ with
+probability $\varrho^{Y}$, exactly like the approximate counter of
+Morris~\cite{Morris78} with base $1/\varrho$, and this identity is the classical
+reason why that counter is unbiased.) In the same way, for every integer $m$,
+$\E[\varrho^{-\min(Y_{j+1},m)}-\varrho^{-\min(Y_j,m)}\mid Y_1,\dots,Y_j]=\alpha\ind[Y_j<m]$, so
+\[
+  \varrho^{-m}\ge\E\,\varrho^{-\min(X,m)}=1+\alpha\sum_{j<N}\Pr[Y_j<m]\ge1+\alpha N\Pr[X<m],
+\]
+using $Y_j\le X$. By Markov's inequality we obtain the two tail bounds
+\[
+  \Pr[X\ge m]\le(1+\alpha N)\varrho^m,\qquad\Pr[X<m]\le\frac{\varrho^{-m}}{\alpha N}.
+\]
+Let $0<\eta\le1/4$. We have $b\le\alpha\le2b$, $b\le\ln(1/\varrho)\le b(1+b)$, and
+$b\mu_*=e^{L/6}/(2L^6)$. Taking $m=\lceil(1+\eta)L/(6b)\rceil$ in the first bound gives
+$\Pr[X\ge m]\le(1+4b\mu_*)e^{-(1+\eta)L/6}\le3e^{-\eta L/6}$; taking
+$m=\lfloor(1-\eta)L/(6b)\rfloor$ in the second gives
+$\Pr[X<m]\le2e^{(1+b)(1-\eta)L/6}/(b\mu_*)\le5L^6e^{-\eta L/6}$ for large $n$. Both tend to
+$0$, so with probability $1-o(1)$,
+\[
+  (1-\eta)\frac L6-b\ \le\ bX\ \le\ (1+\eta)\frac L6+b .
+\]
+
+\emph{Completing the scan.} Let $I$ be the greedy set of the order that lists
+$x_1,\dots,x_N$ first and then all other vertices. By \cref{fact:greedy}, $I$ is an
+MIS, and $I\cap\mathcal B$ consists of the $X$ vertices accepted above, since every
+vertex of $\mathcal B$ is accepted or blocked during the first phase. Assume the event
+of \cref{lem:caps}. Since $pX>10L$, the cap~\eqref{eq:cap-min} allows at most
+$10L/p$ vertices of type $(k,-)$ in $I$, and~\eqref{eq:cap-mass} allows at most
+$12L^3/p$ vertices at each level $i<k$. Therefore
+$X\le|I|\le X+(10L+12kL^3)/p$, and multiplying by $b=p/L^6$ and using $k\le L$,
+\[
+  bX\le b|I|\le bX+10L^{-5}+12kL^{-3}\le bX+22 .
+\]
+As $bm_*=L/6$, we get $(1-2\eta)m_*\le|I|\le(1+2\eta)m_*$ for large $n$, and taking
+$\eta=\min(\eps/2,1/4)$ proves the first statement.
+
+For the second statement take $\eps=(A-1)/(2A)$. Then $|I|\le(1+\eps)m_*\le\frac{1+A}2m_*$
+and $\frac{1+A}2m_*=A(1-\eps)m_*\le A|I|$.
+\end{proof}
+
+The order used in this proof starts with the plus vertices of the top level,
+which an algorithm cannot identify with few queries; this is why
+\cref{prop:common} does not contradict \cref{thm:main}. Note also that under
+$\cD_0$ the greedy set of a uniformly random order has only $O(kL^3/p)=o(m_*)$
+vertices (see the proof of \cref{cor:mean-intro}), so the sizes of the MISs of a
+typical graph from $\cD_0$ differ by a factor of at least $L^{4}/O(k)$.
+
+%=============================================================================
+\section{Concluding remarks}\label{sec:conclusion}
+%=============================================================================
+
+We showed that estimating the size of the greedy set of an order chosen by the
+algorithm---the guarantee provided by the known sublinear
+algorithms~\cite{MahabadiRTV26,KissK26,MahabadiT26}---requires $n^{4/3-o(1)}$
+adjacency queries, even for large constant approximation factors and even
+though the algorithm may choose the order after seeing its answers. Several
+questions remain open.
+
+\begin{itemize}
+\item \emph{The existential target.} Our distributions give no lower bound when the
+algorithm only needs to output a number that approximates the size of
+\emph{some} MIS (\cref{prop:common}). This weaker guarantee suffices for the
+known applications: the reductions from metric Steiner forest
+in~\cite{MahabadiRTV26} (for which, in fact, \cite{MahabadiT26} gives a nearly
+linear-time algorithm that avoids MIS altogether) and from bicriteria metric
+$k$-center in~\cite{KissK26}. Can the existential target be solved with
+$n^{4/3-\Omega(1)}$ queries? A lower bound by our method, which compares two
+distributions through a threshold on the output, would require distributions
+that differ in the sizes of \emph{all} their MISs, not only of those that an
+algorithm can identify.
+\item \emph{The lower-order factor.} Our bound is $n^{4/3}\exp(-O(\sqrt{\log n\log\log
+n}))$. The loss comes from the hierarchy of levels: the budget loses a factor
+$s^3=n^{-1/(2k)}$, which is closer to one for more levels, and a factor
+$(\ln n)^{24}$ for each level. Is the query complexity
+$n^{4/3}(\log n)^{\Theta(1)}$?
+\item \emph{The dependence on the accuracy and on $A$.} The algorithms
+of~\cite{KissK26,MahabadiT26} achieve accuracy $1+\eps$ with
+$\widetilde{O}(n^{4/3}/\eps^2)$ queries, whereas our bound is insensitive to the
+accuracy. What is the right dependence on $\eps$? At the other extreme, a larger
+approximation factor $A$ can only make the problem easier; on $\cG_n$, for
+instance, the number $24n^{2/3}(\ln n)^7$, computed without any queries, is an
+$A$-estimate of the size of every MIS for $A=24(\ln n)^7(2+n^{-1/3})$. How does
+the query complexity decrease as $A$ grows with $n$?
+\item \emph{Techniques.} Two ingredients of our proof may be useful elsewhere: the
+analysis of a greedy process in an order chosen by an adversary who has seen part
+of the randomness, through drifts computed from the actual state; and the bound
+on the Fisher information of adaptive observations of a forest of hidden signs,
+using loads and a potential to control repeated use of the same hidden sign.
+\end{itemize}
+
+\bibliographystyle{alpha}
+\bibliography{greedy-mis-query-lower-bound}
+
+\appendix
+
+%=============================================================================
+\section{The formal proof}\label{app:lean}
+%=============================================================================
+
+The formalization is written in Lean~4 with the Mathlib
+library~\cite{deMouraU21,Mathlib20} (Lean version 4.35.0 and Mathlib at tag
+\texttt{v4.35.0}, commit \texttt{56a0058}) and consists of
+94 modules with about $22{,}000$ lines. It is available at
+\url{https://github.com/dj3500/sublinear-mis-lower-bound-lean}; after
+installing Lean, one can check the whole development by running
+\texttt{lake exe cache get} (which downloads a compiled copy of Mathlib) and
+then \texttt{lake build} in the root directory of the repository. All
+declarations below are in the
+namespace \texttt{GreedyMIS}. The development contains no \texttt{sorry} and no
+added axioms; the main theorems depend only on the standard axioms
+\texttt{propext}, \texttt{Classical.choice} and \texttt{Quot.sound}.
+
+\paragraph{The model.} A graph is a function from the unordered pairs of distinct
+vertices of $\mathtt{Fin}\ n$ to $\mathtt{Bool}$. A deterministic algorithm is an
+element of an inductive type of finite binary decision trees whose internal nodes
+ask a pair and whose leaves carry an output (an order, i.e.\ a permutation of
+$\mathtt{Fin}\ n$, and a real estimate). A randomized algorithm
+(\texttt{RandomStrategy}) is a family of such trees indexed by an arbitrary
+probability space, with the measurability conditions of \cref{def:randomized};
+there is no bound on the depth of the trees. The expected cost is the Lebesgue
+integral of the cost over the coins. The greedy count is computed by scanning
+the list of vertices in the order given by the permutation. The class $\cG_n$ is the
+predicate \texttt{Promised}. The statement \texttt{ExpectedLowerBound n A $\delta$ b
+target} says that every randomized algorithm whose success probability is at
+least $1/2+\delta$ on every promised graph has expected cost greater than $b$ on some
+promised graph.
+
+\paragraph{Correspondence.} \Cref{tab:lean} lists the Lean declarations
+corresponding to the main results of this paper, and the README file of the
+repository maps each section of this paper to the Lean modules that formalize
+it. The constants in the statements
+of this paper are those proved in the formalization (in a few intermediate steps
+the proofs given here obtain slightly better constants, e.g.\ in
+\cref{lem:null,lem:one}).
+
+\begin{table}[ht]
+\centering
+\small
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.25\textwidth}>{\raggedright\arraybackslash}p{0.69\textwidth}}
+\toprule
+Result & Lean declaration(s) \\
+\midrule
+\Cref{thm:main} & \lean{ordered_query_lower_bound}, \lean{ordered_query_lower_bound_explicit}\\
+\Cref{cor:mean-intro} & \lean{mean_query_lower_bound}, \lean{mean_query_lower_bound_explicit}\\
+\Cref{prop:common} & \lean{eventually_commonMIS_failure_le}, \lean{eventually_commonZeroQuery_succeeds}\\
+\Cref{lem:twopoint} & \lean{TestingPair.bounded_impossible}, \lean{lower_bound_of_testing_pair}\\
+\Cref{lem:chernoff,lem:azuma} & \lean{Concentration.bernoulli_tail_ge_two_mul_rpow}, \lean{Concentration.maximal_prefix_abs_tail_le}\\
+\Cref{lem:fisher-test,lem:chain} & \lean{FiniteLaw.abs_prob_sub_le_of_information}, \lean{FiniteLaw.average_test_sub_le_of_information}, \lean{FiniteLaw.information_joint}\\
+\Cref{prop:separation} & \lean{eventually_paper_chosen_order_separation_strong}\\
+\Cref{prop:indist} & \lean{Oracle.eventually_fixed_test_bound}, \lean{Oracle.information_le_budget}\\
+\Cref{lem:caps}, \cref{cor:promise} & \lean{BlockParameters.worldLaw_prob_not_independentSetCaps_le}, \lean{BlockParameters.promised_of_caps_and_degree}\\
+\Cref{lem:hits} & \lean{BlockParameters.worldLaw_prob_adaptive_count_failure}, \lean{BlockParameters.worldLaw_expect_touchedCount_le}, \lean{BlockParameters.worldLaw_expect_touchedCount_mul_le_scaled}, \lean{BlockParameters.worldLaw_expect_oldHitCount_le}\\
+\Cref{lem:accept,lem:discrepancy} & \lean{World.scanActual_touched_bound}, \lean{World.scanActual_untouched}, \lean{ScanErrorData.paper_probability_budget}\\
+\Cref{lem:drift} & \lean{Concentration.maximal_drift_error_tail_le_paper}, \lean{World.hasScanPrefixErrors_of_fluctuations}\\
+\Cref{lem:cancel} & \lean{ScanLevel.gapDrift_eq_power}\\
+\Cref{lem:null} & \lean{PaperScanScales.null_scaled_count}\\
+\Cref{lem:passage} & \lean{scan_alternative_two_sided}, \lean{PaperScanScales.alternative_passage}\\
+\Cref{lem:marginal,lem:replay} & \lean{BlockParameters.oracleWorldLaw_forget}, \lean{Oracle.run_enhance}\\
+\Cref{lem:posterior,lem:informative} & \lean{Oracle.Operation.replay}, \lean{Oracle.nonreveal_local_information}, \lean{Oracle.old_noisy_information}\\
+\Cref{lem:one} & \lean{Disclosure.Path.one_disclosure}\\
+\Cref{lem:loads} & \lean{Disclosure.Load.Trace.hidden_load_lt_two}, \lean{Disclosure.Load.Trace.totalWeight_le_two_ordinary}\\
+\Cref{lem:potential} & \lean{Disclosure.Forest.HiddenPath.actual_potential_drift}, \lean{Oracle.expected_energy_le_two_links}\\
+\Cref{lem:counting} & \lean{Oracle.State.Valid.disclosureJ_le_levelWeight}, \lean{Oracle.expect_ordinaryWeightBound_le}, \lean{Oracle.expect_terminalCountBound_le}\\
+\bottomrule
+\end{tabular}
+\caption{Lean declarations corresponding to the results of this paper.}
+\label{tab:lean}
+\end{table}
+
+\paragraph{Presentation differences.} The formal proof follows the argument of this
+paper step by step, but some definitions are phrased differently for convenience.
+The enhanced world samples a product bit and a retention bit for every pair in
+advance, and the observer reads them as needed. The posterior invariant
+(\cref{lem:posterior}) is stated in unnormalized form, which also covers records of
+probability zero, and exact products are handled by a change of variables on the
+sign coordinates. The extra-disclosure rule and the load updates are the same as
+in \cref{sec:oracle}; the endpoint conventions of the protocol (which endpoint is
+called the child) are fixed by the representation of unordered pairs.
+Measurability conditions, which this paper mostly leaves implicit, are stated
+explicitly in the formalization; for instance, its version of
+\cref{lem:twopoint} assumes that the target of the output is a measurable
+function of the coins, which holds for both targets that we consider.
+
+\end{document}
